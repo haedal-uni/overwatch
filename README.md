@@ -1,97 +1,91 @@
-# overwatch
-오버워치 2 영웅 추천, 카운터 픽, 운영 팁을 문서 기반으로 답변하는 RAG 챗봇
+# 오버워치 2 RAG 코칭 챗봇
 
+오버워치 2에서 상대 조합에 어떻게 대응할지 묻는 플레이어에게 영웅 상성, 카운터 픽, 운영 팁을 문서에 근거해 안내합니다. 
+
+이어지는 질문에서도 현재 영웅, 역할, 상대 영웅, 맵을 기억합니다.
+
+**개인 개발·배포 운영** · Python, Django, LangGraph, ChromaDB, Gemini
+
+<br>
+
+## 데모
 
 https://github.com/user-attachments/assets/55608d31-8515-4a07-b698-2bdbb32e7998
 
-<br><br> 
+<br>
 
-**도움말**      
+## 배포 후 개선 사례
 
-<img src="https://github.com/user-attachments/assets/60137cb3-3d19-46b8-9223-45f0bf383d0b" width="60%" />
+지인들과 실제 경기 중에 사용하면서 챗봇이 상대 영웅을 내 영웅으로 잘못 파악하거나 경기 중 바꿀 수 없는 역할의 영웅을 추천하는 문제를 발견했습니다. 
 
-<img src="https://github.com/user-attachments/assets/e04de4fb-c1e5-48f3-a833-cbf291f3e3b2" width="80%" />   
+턴마다 문맥 추출·검색·생성 결과를 기록하고, 불만족 피드백이 남은 대화를 재실행해 어느 단계에서 답이 어긋났는지 확인했습니다. 
 
-<br><br>
+예를 들어 “상대는 윈스턴이야”에서 윈스턴을 내 영웅으로 기록하던 문맥 병합 규칙을 수정했습니다.
 
-**이미지 분석**    
-
-<img src="https://github.com/user-attachments/assets/881567f9-4e82-41e1-9204-bfe1b45c040a" width="80%" />  
-
-<br><br>
-
-**맵 선택하기**
-
-<img src="https://github.com/user-attachments/assets/6ccc5e90-ca8e-4885-94e5-061636b3d268" width="50%"/>   
-
-<img src="https://github.com/user-attachments/assets/c5d7e5a9-f173-4819-9838-58ba27d4f831" width="70%"/>
-
-<img src="https://github.com/user-attachments/assets/94d809b3-5e40-4a62-85f0-71bbfbd2df95" width="70%"/>
-
-<br><br>
-
-**스탯 감지**
-
-<img src="https://github.com/user-attachments/assets/3bd9320a-3136-44b9-a134-ac5358a3be87" width="80%"/>    
-
-<br><br> 
-
-**대화 저장하기 및 불러오기**
-
-<img src="https://github.com/user-attachments/assets/b6f9314e-3dd7-449d-8c48-5712a5044205"  width="80%"/>    
-
-<br><br> 
-
-기존엔 단일 체인(prompt | llm | parser) 구조의 단순 RAG로 구현했으나
-
-멀티턴 대화 맥락 유지와 역할 고정(Role Lock) 제약 하에서의 영웅 추천처럼
-
-여러 단계의 판단과 분기가 필요해지면서 LangGraph로 대화 흐름을 노드 단위로 재설계
-
-<br><br>
-
-
-```
-질문 검증 → 스탯/문맥 추출(LLM) → 문맥 병합(멀티턴) → 역할·주제 영웅 확인 또는 고정 답변 응답(주제 무관 질문)
-→ 검색 → 추천 영웅 판단(조건부, LLM) → 답변 생성(일반 텍스트/상성 카드/추천 카드 분기, "간단히"/"자세히" 반영)
-→ 추천 질문 생성(조건부) → 응답 포맷팅으로 이어지는 15개 노드 상태 그래프(StateGraph) 구현
-```
-
-순서로 진행되는 LangGraph 기반 파이프라인
+| 개선 항목 | 변경 내용 | 측정 결과 |
+| --- | --- | --- |
+| 멀티턴 문맥 파악 | LLM과 규칙 기반 추출 결과를 항목별로 병합하고 역할 제약을 응답 전에 확인 | 슬롯 정확도 **0.88 → 0.98** · 규칙 작성에 쓰지 않은 50턴, 295개 슬롯, 3회 평균 |
+| 문서 검색 | 스킬 문서 조각 본문에 영웅 이름이 포함된 상위 제목을 붙여 검색 누락을 줄임 | **Hit@10 26/30 → 29/30** · 당시 첫 턴 질문 30개의 원문으로 검색 단계 평가 |
+| 간단히 모드 | LLM 호출을 4회에서 2회로 줄이고 검색 임베딩을 묶어 처리 | 응답 시간 중앙값 **6.4초 → 4.0초** · 동일 질문 5개를 각각 3회 실행 |
 
 <br>
 
-세션 컨텍스트(현재 영웅, 상대 영웅, 맵, 진행 중인 스탯 등)를 
+## 답변 처리 흐름
 
-매 턴마다 LLM 추출 결과와 규칙 기반 추출 결과를 함께 병합해 유지하며 
+멀티턴 문맥 유지와 역할 고정(Role Lock)을 처리하기 위해 단일 RAG 체인을 LangGraph 상태 그래프로 재설계했습니다.
 
-영웅이 바뀌거나 맵이 바뀌는 시점을 감지해 이전 상대 정보를 자동으로 초기화
+1. 입력을 검증하고 스탯과 대화 문맥을 추출해 세션 상태에 병합합니다. 영웅이나 맵이 바뀌면 이전 상대 정보를 초기화합니다.
+2. 역할이나 영웅 정보가 모호하면 추가로 확인하고, 주제와 무관한 질문에는 안내를 반환합니다.
+3. 질문과 세션 상태를 바탕으로 ChromaDB에서 문서를 검색합니다.      
+
+   질문에 따라 전략 판단을 거쳐 일반 답변, 상성 카드, 추천 카드 중 필요한 형태로 응답합니다.
+
+<details>
+<summary>LangGraph 노드 구성 보기</summary>
+
+<img src="https://github.com/user-attachments/assets/152df4dc-5bc0-49a8-a410-ab256b1ec99d" alt="LangGraph 답변 처리 흐름도" width="720">
+
+</details>
 
 <br>
 
-<img src="https://github.com/user-attachments/assets/152df4dc-5bc0-49a8-a410-ab256b1ec99d" width="50%"/>     
+## 기능 화면
 
-<br><br>
+**이미지 분석** · 경기 화면을 첨부해 스탯을 읽고 질문에 활용할 수 있습니다.
 
-## Install
-```bash
-Set-ExecutionPolicy RemoteSigned -scope CurrentUser
+<img src="https://github.com/user-attachments/assets/881567f9-4e82-41e1-9204-bfe1b45c040a" alt="경기 화면을 첨부한 이미지 분석 예시" width="720">
 
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+<details>
+<summary>맵 선택, 스탯 감지, 대화 저장 화면 보기</summary>
 
-uv add python-dotenv langchain-chroma langchain-community langchain-core langchain-text-splitters langchain-huggingface sentence-transformers langchain-google-genai
-```
+**맵 선택**
 
-### Django
-```bash
-uv init --python 3.11
-uv add django langgraph
-uv run django-admin startproject config .
-uv run python manage.py startapp chat
+<img src="https://github.com/user-attachments/assets/6ccc5e90-ca8e-4885-94e5-061636b3d268" alt="맵 선택 화면" width="480">
+
+**텍스트 입력에서 스탯 감지**
+
+<img src="https://github.com/user-attachments/assets/3bd9320a-3136-44b9-a134-ac5358a3be87" alt="채팅 입력에서 스탯을 감지한 화면" width="720">
+
+**대화 저장 및 불러오기**
+
+<img src="https://github.com/user-attachments/assets/b6f9314e-3dd7-449d-8c48-5712a5044205" alt="저장된 대화를 불러오는 화면" width="720">
+
+</details>
+
+<br>
+
+## 로컬 실행
+
+Python 3.11 이상과 uv가 필요합니다. 
+
+저장소 루트에 `.env` 파일을 만들고 로컬용 `SECRET_KEY`와 `GEMINI_API_KEY`를 설정합니다.
+
+```sh
+uv sync
+uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
+서버를 시작한 뒤 챗봇 화면을 엽니다. 
 
-
-
-
+검색 DB가 없으면 검색을 처음 준비할 때 문서를 임베딩해 ChromaDB를 생성합니다.
