@@ -1,0 +1,39 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% comment %}통계 화면. 앱마다 블록(cards·bars·rows·table·note) 목록과, 있으면 탭별 블록 목록을 넘기고 모양은 여기서 정한다.{% endcomment %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'chat/admin/dashboard.css' %}">{% endblock %}
+{% block coltype %}colM{% endblock %}
+{% block content %}
+<div class="db">
+  {% include "admin/chat/_sections.html" %}
+  <script>
+    // 폰에서는 표를 줄마다 카드로 보여 주므로 칸마다 이름을 붙인다.
+    document.addEventListener("DOMContentLoaded", function () {
+      document.querySelectorAll(".db-table").forEach(function (t) {
+        var heads = Array.from(t.querySelectorAll("thead th")).map(function (h) { return h.textContent; });
+        t.querySelectorAll("tbody tr").forEach(function (tr) {
+          Array.from(tr.children).forEach(function (td, i) { if (td.colSpan === 1) td.dataset.label = heads[i] || ""; });
+        });
+      });
+    });
+  </script>
+  {% if tabs %}
+  <div class="db-tabs" role="tablist">
+    {% for t in tabs %}<button type="button" class="db-tab{% if forloop.first %} on{% endif %}" data-tab="{{ forloop.counter0 }}" role="tab">{{ t.name }}</button>{% endfor %}
+  </div>
+  {% for t in tabs %}
+  <div class="db-pane" data-pane="{{ forloop.counter0 }}"{% if not forloop.first %} hidden{% endif %}>
+    {% with sections=t.sections %}{% include "admin/chat/_sections.html" %}{% endwith %}
+  </div>
+  {% endfor %}
+  <script>
+    document.querySelectorAll(".db-tab").forEach(function (b) {
+      b.addEventListener("click", function () {
+        document.querySelectorAll(".db-tab").forEach(function (x) { x.classList.toggle("on", x === b); });
+        document.querySelectorAll(".db-pane").forEach(function (p) { p.hidden = p.dataset.pane !== b.dataset.tab; });
+      });
+    });
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

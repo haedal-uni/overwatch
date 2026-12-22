@@ -23,13 +23,18 @@
 
 {% block nav-global %}
 {% if has_permission %}
-{% load chat_pending %}{% pending_map as pend %}
+{% load chat_nav %}{% admin_nav_groups as nav_groups %}
 <nav class="ad-nav" aria-label="관리 메뉴">
   {% url 'admin:index' as home_url %}
-  <a href="{{ home_url }}" class="{% if request.path == home_url %}on{% endif %}">대시보드</a>
-  {% for app in available_apps %}{% for model in app.models %}{% if model.admin_url %}
-  <a href="{{ model.admin_url }}" class="{% if model.admin_url in request.path %}on{% endif %}">{{ model.name }}{% with n=pend|unseen:model.admin_url o=pend|openn:model.admin_url %}{% if n %}<b class="ad-badge" title="새 글(이 목록을 마지막으로 연 뒤 올라온 것)">{{ n }}</b>{% endif %}{% if o %}<b class="ad-badge dim" title="미반영(반영함 체크가 안 된 것 전부)">{{ o }}</b>{% endif %}{% endwith %}</a>
-  {% endif %}{% endfor %}{% endfor %}
+  <a href="{{ home_url }}" class="ad-top {% if request.path == home_url %}on{% endif %}">대시보드</a>
+  {% for g in nav_groups %}
+  <details class="ad-dd{% if g.on %} on{% endif %}">
+    <summary>{{ g.title }}{% if g.unseen %}<b class="ad-badge" title="새 글">{{ g.unseen }}</b>{% endif %}{% if g.open %}<b class="ad-badge dim" title="미반영">{{ g.open }}</b>{% endif %}<i class="ad-caret" aria-hidden="true">▾</i></summary>
+    <div class="ad-dd-panel">
+      {% for it in g.items %}<a href="{{ it.url }}" class="{% if it.on %}on{% endif %}"{% if it.blank %} target="_blank" rel="noopener"{% endif %}>{{ it.name }}{% if it.unseen %}<b class="ad-badge" title="새 글(이 목록을 마지막으로 연 뒤 올라온 것)">{{ it.unseen }}</b>{% endif %}{% if it.open %}<b class="ad-badge dim" title="미반영(반영함 체크가 안 된 것 전부)">{{ it.open }}</b>{% endif %}</a>{% endfor %}
+    </div>
+  </details>
+  {% endfor %}
 </nav>
 {% endif %}
 {% endblock %}

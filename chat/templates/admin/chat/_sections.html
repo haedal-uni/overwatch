@@ -1,0 +1,30 @@
+{% for s in sections %}
+  {% if s.kind == "cards" %}
+    {% if s.title %}<h2 class="db-title">{{ s.title }}</h2>{% endif %}
+    {% if s.sub %}<p class="db-sub">{{ s.sub }}</p>{% endif %}
+    <div class="db-cards{% if s.wide %} wide{% else %} fit{% endif %}" style="--n: {{ s.cards|length }}">
+      {% for c in s.cards %}<div class="db-card{% if c.warn %} warn{% endif %}"><b>{{ c.value }}{% if c.unit %}<small>{{ c.unit }}</small>{% endif %}</b><span>{{ c.label }}</span></div>{% endfor %}
+    </div>
+  {% elif s.kind == "note" %}
+    <p class="db-note">{{ s.text }}</p>
+  {% else %}
+    <div class="db-grid">
+      {% for b in s.boxes %}
+      <div class="db-box{% if b.wide %} wide{% endif %}">
+        <h3>{{ b.title }}</h3>
+        {% if b.sub %}<p class="db-sub">{{ b.sub }}</p>{% endif %}
+        {% if b.kind == "bars" %}
+          <div class="db-bars">{% for r in b.items %}<div class="db-bar" title="{{ r.label }} · {{ r.n }}"><em>{{ r.n }}</em><i style="height: {{ r.h }}%"></i></div>{% endfor %}</div>
+          <div class="db-days">{% for r in b.items %}<span>{{ r.label }}</span>{% endfor %}</div>
+        {% elif b.kind == "rows" %}
+          {% for r in b.rows %}<div class="db-row {{ b.tone }}"><span class="lb" title="{{ r.label }}">{{ r.label }}</span><span class="tr"><i style="width: {{ r.w }}%"></i></span><span class="v">{{ r.v }}</span></div>
+          {% empty %}<p class="db-empty">{{ b.empty }}</p>{% endfor %}
+        {% elif b.kind == "table" %}
+          <table class="db-table"><thead><tr>{% for h in b.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for row in b.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% empty %}<tr><td colspan="{{ b.head|length }}">아직 기록이 없어요.</td></tr>{% endfor %}</tbody></table>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endfor %}

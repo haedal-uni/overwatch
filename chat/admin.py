@@ -7,25 +7,29 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from django import forms
-from django.apps import apps
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Max, Min, Q, Value
 from django.db.models.functions import Coalesce, NullIf, TruncDate
-from django.http import FileResponse, Http404, HttpResponseRedirect
+from django.http import FileResponse, Http404, HttpResponseRedirect, StreamingHttpResponse
 from django.template.response import TemplateResponse
-from django.urls import NoReverseMatch, path, reverse
+from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 
+from chat import site_push
 from chat.domain.heroes import role_filter_label
 from chat.graph.pipeline import ROLE_LABELS
 from chat.vision.debug_images import (
     SCOREBOARD_DEBUG_TURN_ID_RE,
     delete_scoreboard_debug_dirs as _delete_scoreboard_debug_dirs,
+    original_image_file,
     scoreboard_debug_root,
 )
 from chat.admin_pending import MarkSeenMixin, mark_seen, register_pending, register_pending_since, seen_since
-from chat.models import PatchNote, ChatLog, ChatOpinion, ErrorChatLog, MatchStat, Notice, SiteSetting, UnknownScoreboardLog, UnsatisfiedChatLog
+from chat import admin_online  # noqa: F401  현재 접속자 화면 등록
+from chat.models import PatchNote, ChatLog, ChatOpinion, ErrorChatLog, MatchStat, Notice, SitePush, SitePushDevice, SiteSetting, UnknownScoreboardLog, UnsatisfiedChatLog
 from chat.site_settings import clear_cache as clear_site_settings_cache
 
 logger = logging.getLogger(__name__)
@@ -262,10 +266,8 @@ class ChatLogDisplayMixin:
         """이 로그를 남긴 기기의 전체 기록(날짜별·방문별) 화면으로 연결한다."""
         if not obj.device_id:
             return format_html('<span style="color:#9ca3af;">기기 정보 없음</span>')
-        person = obj.game_device_id or obj.device_id
-        url = reverse("admin:chat_chatlog_user_detail", args=[person])
-        game = " · 🎮 게임 연결" if obj.game_device_id else ""
-        return format_html('<a href="{}" style="font-weight:600;">{}</a>{}', url, person[:8], game)
+        url = reverse("admin:chat_chatlog_user_detail", args=[obj.device_id])
+        return format_html('<a href="{}" style="font-weight:600;">{}</a>', url, obj.device_id[:8])
 
     @admin.display(description="이 턴의 대화")
     def turn_chat(self, obj):
@@ -278,8 +280,7 @@ class ChatLogDisplayMixin:
             url = reverse("admin:chat_chatlog_session_transcript", args=[obj.log_session_id])
             links.append(format_html('<a href="{}?turn={}#t-{}">이 방문의 대화 전체 보기</a>', url, obj.turn_id, obj.turn_id))
         if obj.device_id:
-            person = obj.game_device_id or obj.device_id
-            links.append(format_html('<a href="{}">이 사람의 전체 기록(날짜별)</a>', reverse("admin:chat_chatlog_user_detail", args=[person])))
+            links.append(format_html('<a href="{}">이 사람의 전체 기록(날짜별)</a>', reverse("admin:chat_chatlog_user_detail", args=[obj.device_id])))
         tail = format_html_join(" · ", "{}", ((l,) for l in links)) if links else ""
         return format_html("{}<div>{}</div>", rows, tail)
 
@@ -330,6 +331,83 @@ class ChatLogDisplayMixin:
             'font-size:12px; line-height:1.5;">{}</pre>',
             pretty,
         )
+
+    @admin.display(description="단계별 기록")
+    def trace_display(self, obj):
+        """문맥·검색·답변 단계가 받고 낸 값과 자동 의심 검사 결과(챗봇 응답 로그에만 있다)."""
+        trace = (obj.metadata or {}).get("trace")
+        if not isinstance(trace, dict):
+            source = (obj.metadata or {}).get("source")
+            return "캐시 응답이라 단계 기록이 없어요." if source == "canned_response" else "단계 기록이 없어요(이 기능을 넣기 전 로그)."
+
+        td = "padding:4px 10px; border:1px solid #e5e7eb; vertical-align:top; font-size:13px;"
+        th = td + " background:#f3f4f6; text-align:left; white-space:nowrap;"
+
+        def fmt(value):
+            if isinstance(value, (list, tuple)):
+                return ", ".join(str(v) for v in value) or "-"
+            return "-" if value in (None, "", False) else str(value)
+
+        def box(title, inner):
+            return format_html(
+                '<div style="margin:0 0 10px; padding:10px 12px; border:1px solid #d1d5db; border-radius:8px;">'
+                '<div style="font-weight:700; margin-bottom:6px;">{}</div>{}</div>', title, inner,
+            )
+
+        def stage_checks(stage):
+            rows = [c for c in trace.get("checks", []) if c.get("stage") == stage]
+            return format_html_join(
+                "", '<div style="margin-top:6px; color:{};">{} {}</div>',
+                (("#b45309" if c.get("level") == "warn" else "#6b7280", "⚠" if c.get("level") == "warn" else "ℹ", c.get("text", ""))
+                 for c in rows),
+            )
+
+        context = trace.get("context") or {}
+        llm, final = context.get("llm") or {}, context.get("final") or {}
+        changed = set(context.get("changed") or [])
+        labels = (("intent", "질문 의도"), ("current_hero", "내 영웅"), ("target_enemy", "상대 영웅"),
+                  ("enemy_team", "상대 조합"), ("ally_team", "아군 조합"))
+        rows = format_html_join(
+            "", '<tr><th style="{}">{}</th><td style="{}">{}</td><td style="{}">{}</td></tr>',
+            ((th, label, td, fmt(llm.get(key)), td + (" background:#fef9c3;" if key in changed else ""), fmt(final.get(key)))
+             for key, label in labels),
+        )
+        flags = fmt(context.get("flags"))
+        context_html = box("① 문맥", format_html(
+            '<table style="border-collapse:collapse;"><thead><tr><th style="{}">항목</th><th style="{}">LLM 원본</th>'
+            '<th style="{}">규칙을 거친 최종</th></tr></thead><tbody>{}</tbody></table>'
+            '<div style="margin-top:6px; color:#6b7280; font-size:12px;">켜진 판단: {}</div>{}',
+            th, th, th, rows, flags, stage_checks("context"),
+        ))
+
+        retrieval = trace.get("retrieval") or {}
+        used = set(retrieval.get("used_doc_ids") or [])
+        doc_rows = format_html_join(
+            "", '<tr><td style="{}">{}</td><td style="{}">{}</td><td style="{}">{}</td><td style="{}">{}</td></tr>',
+            ((td, ("✓ " if d.get("id") in used else "") + str(d.get("id")), td, d.get("path") or "-",
+              td, ("직접 꺼냄 · " if d.get("direct") else "") + str(d.get("query") or ""), td, d.get("len"))
+             for d in retrieval.get("docs") or []),
+        )
+        retrieval_html = box(f"② 검색 (조각 {len(retrieval.get('docs') or [])}개)", format_html(
+            '<div style="font-size:13px;">검색어: {}</div>'
+            '<details style="margin-top:6px;"><summary>가져온 조각 보기 (✓ = 답변에 사용)</summary>'
+            '<table style="border-collapse:collapse; margin-top:6px;"><thead><tr><th style="{}">번호</th>'
+            '<th style="{}">제목 경로</th><th style="{}">어떤 검색어</th><th style="{}">길이</th></tr></thead>'
+            '<tbody>{}</tbody></table></details>{}',
+            fmt(retrieval.get("queries")), th, th, th, th, doc_rows, stage_checks("retrieval"),
+        ))
+
+        answer = trace.get("answer") or {}
+        raw = answer.get("raw")
+        raw_html = format_html(
+            '<details style="margin-top:6px;"><summary>후처리 전 답변 보기</summary>'
+            '<pre style="white-space:pre-wrap; margin:6px 0 0;">{}</pre></details>', raw,
+        ) if raw else ""
+        answer_html = box("③ 답변", format_html(
+            '<div style="font-size:13px;">후처리 전 {}자 → 최종 {}자</div>{}{}',
+            answer.get("raw_len", 0), answer.get("final_len", 0), raw_html, stage_checks("answer"),
+        ))
+        return format_html("{}{}{}", context_html, retrieval_html, answer_html)
 
     @admin.display(description="대화 문맥")
     def context_summary_display(self, obj):
@@ -809,7 +887,6 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
 
     search_fields = (
         "device_id",
-        "game_device_id",
         "log_session_id",
         "turn_id",
         "message",
@@ -829,7 +906,6 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         "log_session_id",
         "turn_id",
         "device_link",
-        "game_device_id",
         "turn_chat",
         "role",
         "intent",
@@ -837,6 +913,7 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         "target_enemy",
         "enemy_team_display",
         "context_summary_display",
+        "trace_display",
         "message_box",
         "matchup_card_display",
         "recommend_card_display",
@@ -846,11 +923,12 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         "related_question",
         "is_unsatisfied",
         "feedback_reason",
+        "fail_stage",
     )
 
     fieldsets = (
         ("기본 정보", {
-            "fields": ("created_at", "role_badge", "device_link", "game_device_id", "log_session_id", "turn_id", "turn_chat"),
+            "fields": ("created_at", "role_badge", "device_link", "log_session_id", "turn_id", "turn_chat"),
         }),
         ("분석 정보", {
             "fields": ("intent", "current_hero", "target_enemy", "enemy_team_display", "context_summary_display"),
@@ -858,12 +936,16 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         ("메시지", {
             "fields": ("related_question", "message_box", "matchup_card_display", "recommend_card_display", "suggested_questions_display"),
         }),
+        ("단계별 기록 (문맥 · 검색 · 답변)", {
+            "fields": ("trace_display",),
+            "classes": ("collapse",),
+        }),
         ("스탯창 분석 진단 정보 (관리자 전용)", {
             "fields": ("scoreboard_admin_log_display",),
             "classes": ("collapse",),
         }),
         ("사용자 피드백", {
-            "fields": ("is_unsatisfied", "feedback_reason"),
+            "fields": ("is_unsatisfied", "feedback_reason", "fail_stage"),
         }),
         ("상세 컨텍스트 / 메타데이터", {
             "fields": ("metadata_pretty",),
@@ -874,7 +956,13 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
     def get_urls(self):
         custom_urls = [
             path("users/", self.admin_site.admin_view(self.users_view), name="chat_chatlog_users"),
+            path("download-all/", self.admin_site.admin_view(self.all_download_view), name="chat_chatlog_download_all"),
             path("users/<str:device_id>/", self.admin_site.admin_view(self.user_detail_view), name="chat_chatlog_user_detail"),
+            path(
+                "users/<str:device_id>/download/",
+                self.admin_site.admin_view(self.user_download_view),
+                name="chat_chatlog_user_download",
+            ),
             path(
                 "session/<str:log_session_id>/transcript/",
                 self.admin_site.admin_view(self.session_transcript_view),
@@ -893,36 +981,7 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         ]
         return custom_urls + super().get_urls()
 
-    # ── 사용자(기기)별 보기: 누가 언제 얼마나 챗봇을 썼는지, 게임도 하는지 한눈에 본다.
-    @staticmethod
-    def _game_usage(game_ids):
-        """연결된 게임 기기 ID들의 이용 기록(게임 앱이 없으면 빈 값). chat은 game을 import하지 않고 앱 레지스트리로만 읽는다."""
-        if not game_ids or not apps.is_installed("game"):
-            return {}
-        try:
-            Visit = apps.get_model("game", "GameVisit")
-            rows = Visit.objects.filter(player_id__in=list(game_ids)).values("player_id", "game").annotate(
-                days=Count("date", distinct=True), last=Max("date"))
-            out = {}
-            for r in rows:
-                base = r["game"].partition(":")[0]
-                d = out.setdefault(r["player_id"], {})
-                e = d.setdefault(base, {"days": 0, "last": None})
-                e["days"] = max(e["days"], r["days"])
-                e["last"] = max(filter(None, [e["last"], r["last"]]), default=None)
-            return out
-        except Exception:
-            logger.exception("게임 이용 기록을 읽지 못했다")
-            return {}
-
-    @staticmethod
-    def _game_titles():
-        try:
-            from game.views import GAMES  # 관리자 화면에서만 읽는다(게임 앱이 있을 때).
-            return {g["slug"]: g["title"] for g in GAMES}
-        except Exception:
-            return {}
-
+    # ── 사용자(기기)별 보기: 누가 언제 얼마나 챗봇을 썼는지 한눈에 본다.
     def users_view(self, request):
         period = request.GET.get("p", "30")
         days = {"1": 1, "7": 7, "30": 30}.get(period)
@@ -932,21 +991,15 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
             qs = qs.filter(created_at__gte=since)
         q = (request.GET.get("q") or "").strip()
         if q:
-            qs = qs.filter(device_id__startswith=q) | qs.filter(game_device_id__startswith=q)
-        # 한 사람 = 같은 브라우저. 게임 기기 ID가 있으면 그것으로, 없으면 챗봇 기기 ID로 묶는다(둘이 같은 값이면 하나로 합쳐진다).
+            qs = qs.filter(device_id__startswith=q)
+        # 한 사람 = 같은 브라우저(기기 ID).
         users = list(
-            qs.filter(role="USER").annotate(person=Coalesce(NullIf("game_device_id", Value("")), "device_id")).values("person").annotate(
-                first=Min("created_at"), last=Max("created_at"), questions=Count("id"), game=Max("game_device_id"),
+            qs.filter(role="USER").values("device_id").annotate(
+                first=Min("created_at"), last=Max("created_at"), questions=Count("id"),
                 visits=Count("log_session_id", distinct=True), active_days=Count(TruncDate("created_at"), distinct=True),
             ).order_by("-last")[:300]
         )
-        usage = self._game_usage({u["game"] for u in users if u["game"]})
-        titles = self._game_titles()
         for u in users:
-            u["device_id"] = u.pop("person")
-            g = u.pop("game") or ""
-            u["game_id"] = g
-            u["games"] = [f"{titles.get(k, k)} {v['days']}일" for k, v in (usage.get(g) or {}).items()]
             u["url"] = reverse("admin:chat_chatlog_user_detail", args=[u["device_id"]])
         legacy = ChatLog.objects.filter(device_id="", role="USER")
         if since:
@@ -958,17 +1011,14 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         }
         return TemplateResponse(request, "admin/chat/chat_users.html", context)
 
+    @staticmethod
+    def _user_logs(device_id):
+        return ChatLog.objects.filter(device_id=device_id).order_by("created_at", "id")
+
     def user_detail_view(self, request, device_id):
-        logs = list(ChatLog.objects.filter(Q(device_id=device_id) | Q(game_device_id=device_id)).order_by("created_at", "id"))
+        logs = list(self._user_logs(device_id))
         if not logs:
             raise Http404
-        game_ids = {l.game_device_id for l in logs if l.game_device_id}
-        usage = self._game_usage(game_ids)
-        titles = self._game_titles()
-        game_rows = []
-        for gid in sorted(game_ids):
-            for slug, v in (usage.get(gid) or {}).items():
-                game_rows.append({"title": titles.get(slug, slug), "days": v["days"], "last": v["last"]})
         visits = OrderedDict()
         for l in logs:
             v = visits.setdefault(l.log_session_id or l.turn_id, {"sid": l.log_session_id, "start": l.created_at, "end": l.created_at, "q": 0, "first": "", "heroes": set()})
@@ -995,13 +1045,56 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
         context = {
             **self.admin_site.each_context(request),
             "title": f"사용자 기록 {device_id[:8]}", "device_id": device_id,
-            "game_ids": sorted(game_ids), "game_rows": game_rows,
+            "can_download": self.has_view_or_change_permission(request),
             "first": logs[0].created_at, "last": logs[-1].created_at,
             "active_days": len(by_day), "visit_count": len(visits),
             "question_count": sum(1 for l in logs if l.role == "USER"),
             "day_rows": day_rows, "strip": strip, "opts": self.model._meta,
         }
         return TemplateResponse(request, "admin/chat/chat_user_detail.html", context)
+
+    def user_download_view(self, request, device_id):
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        logs = self._user_logs(device_id).exclude(intent="scoreboard_analysis").values(
+            "created_at", "log_session_id", "turn_id", "role", "message",
+            "intent", "current_hero", "target_enemy", "is_unsatisfied", "feedback_reason",
+        )
+        if not logs.exists():
+            raise Http404
+
+        def rows():
+            for log in logs.iterator():
+                log["created_at"] = log["created_at"].isoformat()
+                yield json.dumps(log, ensure_ascii=False) + "\n"
+
+        return StreamingHttpResponse(
+            rows(),
+            content_type="application/x-ndjson; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="chat-history.jsonl"'},
+        )
+
+    def all_download_view(self, request):
+        """모든 사용자의 대화(질문·답변·오류)를 시간순으로 한 줄씩 내려받는다. 스탯창 분석 보고서는 뺀다."""
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        # 기기 ID 칸은 체크한 경우에만 넣는다(?cols=device_id).
+        optional = [c for c in request.GET.getlist("cols") if c == "device_id"]
+        logs = ChatLog.objects.exclude(intent="scoreboard_analysis").order_by("created_at", "id").values(
+            "created_at", *optional, "log_session_id", "turn_id", "role", "message",
+            "intent", "current_hero", "target_enemy", "is_unsatisfied", "feedback_reason",
+        )
+
+        def rows():
+            for log in logs.iterator():
+                log["created_at"] = log["created_at"].isoformat()
+                yield json.dumps(log, ensure_ascii=False) + "\n"
+
+        return StreamingHttpResponse(
+            rows(),
+            content_type="application/x-ndjson; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="chat-history-all.jsonl"'},
+        )
 
     def session_delete_view(self, request, log_session_id):
         """"이 세션 전체 삭제" 버튼이 POST하는 곳(GET으로는 실행되지 않는다)."""
@@ -1061,8 +1154,7 @@ class ChatLogAdmin(ChatLogDisplayMixin, admin.ModelAdmin):
             "log_session_id": log_session_id,
             "highlight_turn": request.GET.get("turn", ""),
             "device_id": device_id,
-            "game_id": next((l.game_device_id for l in logs if l.game_device_id), ""),
-            "user_url": reverse("admin:chat_chatlog_user_detail", args=[next((l.game_device_id for l in logs if l.game_device_id), device_id)]) if device_id else "",
+            "user_url": reverse("admin:chat_chatlog_user_detail", args=[device_id]) if device_id else "",
             "visit_start": first.created_at if first else None,
             "visit_end": last.created_at if last else None,
             "visit_minutes": int((last.created_at - first.created_at).total_seconds() // 60) if first else 0,
@@ -1150,13 +1242,14 @@ class UnsatisfiedChatLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelAdm
     )
     # 상세 화면을 열지 않고 목록에서 처리 완료를 체크한 뒤 아래 "저장"으로 한꺼번에 저장한다.
     list_editable = ("is_resolved",)
-    list_filter = ("intent", "current_hero", "is_resolved", "created_at")
+    list_filter = ("intent", "current_hero", "fail_stage", "is_resolved", "created_at")
     search_fields = ("log_session_id", "turn_id", "message", "feedback_reason", "resolution_note")
     date_hierarchy = "created_at"
     ordering = ("-created_at",)
     list_per_page = 50
+    radio_fields = {"fail_stage": admin.HORIZONTAL}
 
-    # is_resolved/resolution_note만 편집 가능한 예외(다른 로그는 읽기 전용).
+    # is_resolved/resolution_note/fail_stage만 편집 가능한 예외(다른 로그는 읽기 전용).
     def has_change_permission(self, request, obj=None):
         return True
 
@@ -1175,6 +1268,7 @@ class UnsatisfiedChatLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelAdm
         "target_enemy",
         "enemy_team_display",
         "context_summary_display",
+        "trace_display",
         "related_question",
         "message_box",
         "matchup_card_display",
@@ -1182,7 +1276,6 @@ class UnsatisfiedChatLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelAdm
         "suggested_questions_display",
         "scoreboard_admin_log_display",
         "feedback_reason",
-        "gift_link_display",
         "metadata_pretty",
     )
 
@@ -1193,8 +1286,12 @@ class UnsatisfiedChatLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelAdm
         ("질문 / AI 답변", {
             "fields": ("related_question", "message_box", "matchup_card_display", "recommend_card_display", "suggested_questions_display", "scoreboard_admin_log_display"),
         }),
+        ("단계별 기록 (⚠ = 자동 의심, 맞는지는 직접 판단)", {
+            "fields": ("trace_display", "fail_stage"),
+            "description": "아래에서 처음 틀어진 단계를 직접 표시하세요. 표시한 값은 채팅 통계의 자동 의심 적중률에 쓰입니다.",
+        }),
         ("불만족 이유", {
-            "fields": ("feedback_reason", "gift_link_display"),
+            "fields": ("feedback_reason",),
         }),
         ("처리 상태 (관리자 메모)", {
             "fields": ("is_resolved", "resolution_note"),
@@ -1205,21 +1302,6 @@ class UnsatisfiedChatLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelAdm
             "classes": ("collapse",),
         }),
     )
-
-    @admin.display(description="게임 선물")
-    def gift_link_display(self, obj):
-        # 게임 앱이 있을 때만 선물 추가 화면으로 보낸다(chat이 game 코드를 import하지 않게 URL 이름만 쓴다).
-        device = (obj.metadata or {}).get("feedback_device")
-        if not device:
-            return "이 사용자는 미니 게임을 연 적이 없어 선물을 보낼 수 없어요."
-        try:
-            url = reverse("admin:game_gamegift_add")
-        except NoReverseMatch:
-            return "-"
-        return format_html(
-            '<a class="button" href="{}?targets={}&title={}">이 사용자에게 선물 보내기</a> <span style="opacity:.7">기기 {}</span>',
-            url, device[:8], "의견 감사 선물", device[:8],
-        )
 
     @admin.display(description="불만족 이유")
     def feedback_reason_preview(self, obj):
@@ -1237,9 +1319,9 @@ class UnknownScoreboardLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelA
     seen_kind = "unknown_scoreboard"
     """영웅을 못 알아본 줄이 있는 스탯창 분석만 모아 보여준다(원본·크롭은 상세의 진단 정보에서 본다)."""
 
-    actions = ["delete_selected", "delete_entire_session"]
+    actions = ["retry_recognition", "delete_selected", "delete_entire_session"]
 
-    list_display = ("created_display", "log_session_link", "turn_link", "current_hero", "unknown_places", "process_state", "is_resolved")
+    list_display = ("created_display", "log_session_link", "turn_link", "current_hero", "unknown_places", "retry_button", "process_state", "is_resolved")
     # 확인을 마친 줄은 목록에서 체크해 "저장"으로 한꺼번에 표시한다.
     list_editable = ("is_resolved",)
     list_filter = ("is_resolved", "created_at")
@@ -1257,11 +1339,11 @@ class UnknownScoreboardLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelA
         return super().log_change(request, obj, message)
 
     readonly_fields = (
-        "created_at", "log_session_id", "turn_id", "current_hero", "unknown_places",
+        "created_at", "log_session_id", "turn_id", "current_hero", "unknown_places", "retry_button",
         "message_box", "scoreboard_admin_log_display", "metadata_pretty",
     )
     fieldsets = (
-        ("기본 정보", {"fields": ("created_at", "log_session_id", "turn_id", "current_hero", "unknown_places")}),
+        ("기본 정보", {"fields": ("created_at", "log_session_id", "turn_id", "current_hero", "unknown_places", "retry_button")}),
         ("분석 결과 / 진단 정보 (행별 크롭·원본 이미지)", {"fields": ("message_box", "scoreboard_admin_log_display")}),
         ("확인 상태", {
             "fields": ("is_resolved", "resolution_note"),
@@ -1269,6 +1351,61 @@ class UnknownScoreboardLogAdmin(MarkSeenMixin, ChatLogDisplayMixin, admin.ModelA
         }),
         ("상세 컨텍스트 / 메타데이터", {"fields": ("metadata_pretty",), "classes": ("collapse",)}),
     )
+
+    @admin.action(description="원본으로 다시 인식 (모두 알아보면 원본만 삭제)")
+    def retry_recognition(self, request, queryset):
+        for obj in list(queryset):
+            self._retry_one(request, obj)
+
+    def _retry_one(self, request, obj):
+        from chat.vision.scoreboard import recognize_heroes
+
+        name = f"{obj.created_at:%m/%d %H:%M}"
+        path = original_image_file(obj.turn_id)
+        if not path:
+            self.message_user(request, f"{name}: 저장된 원본이 없어요(원본 저장을 넣기 전의 로그이거나 이미 지웠어요).", messages.WARNING)
+            return
+        try:
+            with open(path, "rb") as fh:
+                rows = recognize_heroes(fh.read())
+        except Exception as exc:  # noqa: BLE001
+            self.message_user(request, f"{name}: 다시 인식하지 못했어요 ({exc})", messages.ERROR)
+            return
+        heroes = " / ".join(
+            f"{label} " + ", ".join(r["hero"] for r in rows if r["team"] == team)
+            for team, label in (("ally", "아군"), ("enemy", "상대"))
+        )
+        left = sum(r["hero"] == "unknown" for r in rows)
+        if left:
+            self.message_user(request, f"{name}: 아직 {left}자리를 못 알아봐요. 원본은 남겨 뒀어요. {heroes}", messages.WARNING)
+            return
+        meta = dict(obj.metadata or {})
+        admin_log = dict(meta.get("admin_log") or {})
+        admin_log["original_image_path"] = None
+        meta.update(admin_log=admin_log, has_unknown=False, unknown_count=0, retry_result=heroes)
+        ChatLog.objects.filter(pk=obj.pk).update(metadata=meta, is_resolved=True)
+        try:
+            os.remove(path)
+        except OSError:
+            self.message_user(request, f"{name}: 통과했지만 권한 문제로 원본을 지우지 못했어요. {heroes}", messages.WARNING)
+        else:
+            self.message_user(request, f"{name}: 통과, 원본을 지웠어요(crop은 남겨 뒀어요). {heroes}", messages.SUCCESS)
+
+    def get_urls(self):
+        return [
+            path("<int:pk>/retry/", self.admin_site.admin_view(self.retry_view), name="chat_unknownscoreboardlog_retry"),
+        ] + super().get_urls()
+
+    def retry_view(self, request, pk):
+        obj = self.get_queryset(request).filter(pk=pk).first()
+        if obj is None:
+            raise Http404
+        self._retry_one(request, obj)
+        return HttpResponseRedirect(request.META.get("HTTP_REFERER") or reverse("admin:chat_unknownscoreboardlog_changelist"))
+
+    @admin.display(description="다시 인식")
+    def retry_button(self, obj):
+        return format_html('<a class="button" href="{}">원본으로 다시 인식</a>', reverse("admin:chat_unknownscoreboardlog_retry", args=[obj.pk]))
 
     @admin.display(description="못 알아본 자리 (1순위 후보 · 점수)")
     def unknown_places(self, obj):
@@ -1298,8 +1435,8 @@ class ChatOpinionAdmin(MarkSeenMixin, admin.ModelAdmin):
     search_fields = ("message", "resolution_note")
     date_hierarchy = "created_at"
     list_per_page = 50
-    readonly_fields = ("created_at", "message", "user_agent", "device_id", "gift_link_display")
-    fields = ("created_at", "message", "user_agent", "gift_link_display", "is_resolved", "resolution_note")
+    readonly_fields = ("created_at", "message", "user_agent")
+    fields = ("created_at", "message", "user_agent", "is_resolved", "resolution_note")
 
     def has_add_permission(self, request):
         return False
@@ -1315,25 +1452,16 @@ class ChatOpinionAdmin(MarkSeenMixin, admin.ModelAdmin):
             return format_html('<span style="color:#15803d;font-weight:700;">✔ 반영함</span>')
         return format_html('<span style="color:#c2410c;font-weight:700;">● 미반영</span>')
 
-    @admin.display(description="게임 선물")
-    def gift_link_display(self, obj):
-        if not obj.device_id:
-            return "이 사용자는 미니 게임을 연 적이 없어 선물을 보낼 수 없어요."
-        try:
-            url = reverse("admin:game_gamegift_add")
-        except NoReverseMatch:
-            return "-"
-        return format_html(
-            '<a class="button" href="{}?targets={}&title={}">이 사용자에게 선물 보내기</a> <span style="opacity:.7">기기 {}</span>',
-            url, obj.device_id[:8], "의견 감사 선물", obj.device_id[:8],
-        )
-
 
 @admin.register(SiteSetting)
 class SiteSettingAdmin(admin.ModelAdmin):
     """설정은 한 줄뿐이라 목록 대신 바로 수정 화면을 연다."""
 
-    fields = ("meta_roster_size", "updated_at")
+    fieldsets = (
+        ("챗봇 답변", {"fields": ("meta_roster_size",)}),
+        ("스탯창 분석(일괄 올리기)", {"fields": ("batch_gap_seconds", "batch_quota_wait_seconds", "batch_max_images")}),
+        (None, {"fields": ("updated_at",)}),
+    )
     readonly_fields = ("updated_at",)
 
     def has_add_permission(self, request):
@@ -1355,7 +1483,7 @@ class PatchNoteForm(forms.ModelForm):
     class Meta:
         model = PatchNote
         fields = "__all__"
-        help_texts = {"body": "마크다운으로 쓴다: ## 큰 제목 / ### 작은 제목 / **굵게** / *기울임* / `코드` / [글자](주소) / - 목록(들여쓰면 하위 목록, 들여쓴 줄은 바로 위 항목에 이어지는 줄) / 1. 번호 목록 / > 인용 / | 표 | / --- 구분선 / ![설명](/static/chat/patch/파일이름.jpg) 그림 한 줄. 줄바꿈은 쓴 그대로 보이고, 빈 줄을 더 넣으면 그만큼 간격이 커진다(<br> 한 줄도 간격 하나)."}
+        help_texts = {"body": "마크다운으로 쓴다: ## 큰 제목 / ### 작은 제목 / **굵게** / *기울임* / `코드` / [글자](주소) / - 목록(들여쓰면 하위 목록, 들여쓴 줄은 바로 위 항목에 이어지는 줄) / 1. 번호 목록 / > 인용 / | 표 | / --- 구분선 / ![설명](/static/chat/patch/파일이름.jpg) 그림 한 줄 / [투표:키] 선택1 | 선택2 투표 한 줄(선택지 2~4개, 기기당 한 번, 키는 영문·숫자·-_ 40자까지, 공개한 글에 있는 투표만 받는다). 줄바꿈은 쓴 그대로 보이고, 빈 줄을 더 넣으면 그만큼 간격이 커진다(<br> 한 줄도 간격 하나)."}
 
 
 @admin.register(PatchNote)
@@ -1366,7 +1494,63 @@ class PatchNoteAdmin(admin.ModelAdmin):
     list_display = ("title", "published_at", "is_published")
     list_filter = ("is_published",)
     list_editable = ("is_published",)
-    fields = ("title", "body", "published_at", "is_published")
+    fields = ("title", "body", "published_at", "is_published", "poll_results")
+    readonly_fields = ("poll_results",)
+
+    @admin.display(description="투표 결과")
+    def poll_results(self, obj):
+        from django.db.models import Count
+        from django.utils.html import format_html, format_html_join
+
+        from chat.models import PatchPollVote
+        from chat.patch_polls import parse_polls
+
+        polls = parse_polls(obj.body) if obj and obj.pk else {}
+        if not polls:
+            return "이 글에는 투표가 없어요."
+        blocks = []
+        for key, options in polls.items():
+            counts = {r["option"]: r["n"] for r in PatchPollVote.objects.filter(poll_key=key).values("option").annotate(n=Count("id"))}
+            total = sum(counts.values())
+            rows = format_html_join("", "<li>{} : <b>{}표</b> ({}%)</li>", [(label, counts.get(i, 0), round(counts.get(i, 0) * 100 / total) if total else 0) for i, label in enumerate(options)])
+            blocks.append(format_html("<div><b>{}</b> 총 {}표<ul>{}</ul></div>", key, total, rows))
+        return format_html_join("", "{}", [(b,) for b in blocks])
+
+
+@admin.register(SitePush)
+class SitePushAdmin(admin.ModelAdmin):
+    """문장을 저장한 뒤 목록에서 "선택한 알림 보내기"를 해야 나간다. 한 번 보낸 알림은 다시 보내지 않는다."""
+
+    list_display = ("message", "url", "target", "sent_at", "sent_count", "failed_count", "created_at")
+    fields = ("message", "url", "audience", "scope")
+    actions = ["send_selected"]
+
+    @admin.display(description="보낼 대상")
+    def target(self, obj):
+        if obj.audience in ("all", "staff"):
+            return obj.get_audience_display()
+        return f"{obj.get_audience_display()} · {obj.get_scope_display()}"
+
+    def changelist_view(self, request, extra_context=None):
+        if request.method == "GET":
+            total = SitePushDevice.objects.count()
+            unknown = SitePushDevice.objects.filter(device_id="").count()
+            self.message_user(request, f"알림을 켠 기기 {total}대(기기 ID를 아직 모르는 기기 {unknown}대는 대상을 거르면 빠집니다 — 사용자가 홈을 다시 열면 채워져요, 관리자 기기 {SitePushDevice.objects.filter(is_staff=True).count()}대). 문장과 대상을 저장한 뒤 목록에서 골라 보내세요.", messages.INFO)
+        return super().changelist_view(request, extra_context)
+
+    @admin.action(description="선택한 알림 보내기")
+    def send_selected(self, request, queryset):
+        if not site_push.public_key():
+            self.message_user(request, "서버 .env에 푸시 키(VAPID_*)가 없어 보낼 수 없습니다.", messages.ERROR)
+            return
+        for push in queryset:
+            # 두 번 눌러도 한 번만 나가게 보낸 시각을 먼저 차지한다.
+            if not SitePush.objects.filter(pk=push.pk, sent_at__isnull=True).update(sent_at=timezone.now()):
+                self.message_user(request, f"이미 보낸 알림입니다: {push.message}", messages.WARNING)
+                continue
+            sent, failed = site_push.broadcast(push.message, push.url, site_push.devices_for(push.audience, push.scope))
+            SitePush.objects.filter(pk=push.pk).update(sent_count=sent, failed_count=failed)
+            self.message_user(request, f"{push.message} ({push.get_audience_display()}) — {sent}대에 보냈고 {failed}대는 실패했습니다.")
 
 
 @admin.register(Notice)
@@ -1399,9 +1583,9 @@ class MatchStatAdmin(admin.ModelAdmin):
 
     list_display = ("created_at", "self_hero", "self_rank", "result_badge")
     list_filter = (MatchResultFilter, "self_hero", "created_at")
-    readonly_fields = ("created_at", "stat_key", "self_hero", "self_rank", "result", "detail_tables", "raw_rows")
+    readonly_fields = ("created_at", "analysis_log_link", "stat_key", "self_hero", "self_rank", "result", "detail_tables", "raw_rows")
     fieldsets = (
-        (None, {"fields": ("created_at", "self_hero", "self_rank", "result", "detail_tables")}),
+        (None, {"fields": ("created_at", "analysis_log_link", "self_hero", "self_rank", "result", "detail_tables")}),
         ("원본 값", {"fields": ("stat_key", "raw_rows"), "classes": ("collapse",)}),
     )
 
@@ -1489,6 +1673,22 @@ class MatchStatAdmin(admin.ModelAdmin):
         css = {"all": ("chat/admin/matchstat.css",)}
 
     SAMPLE = 3000
+
+    def history_view(self, request, object_id, extra_context=None):
+        """기본 변경 기록(관리자 사이트로 추가한 적이 없어 늘 비어 있다) 대신 이 판을 분석한 스탯창 로그로 보낸다."""
+        stat = self.get_object(request, object_id)
+        log = ChatLog.objects.filter(turn_id=stat.turn_id, role="AI").first() if stat and stat.turn_id else None
+        if log:
+            return HttpResponseRedirect(reverse("admin:chat_chatlog_change", args=[log.pk]))
+        self.message_user(request, "이 판은 분석 로그와 연결된 기록이 없어요(연결 기능을 넣기 전에 쌓인 판이거나 로그를 지웠어요).", messages.WARNING)
+        return HttpResponseRedirect(reverse("admin:chat_matchstat_change", args=[object_id]))
+
+    @admin.display(description="스탯창 분석 로그")
+    def analysis_log_link(self, obj):
+        log = ChatLog.objects.filter(turn_id=obj.turn_id, role="AI").first() if obj.turn_id else None
+        if not log:
+            return "연결된 분석 로그가 없어요"
+        return format_html('<a href="{}">분석 원본 로그 보기 (크롭·진단 정보)</a>', reverse("admin:chat_chatlog_change", args=[log.pk]))
 
     def has_add_permission(self, request):
         return False

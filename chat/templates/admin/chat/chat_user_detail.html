@@ -13,6 +13,9 @@
 <div style="max-width: 1100px; margin: 0 auto;">
   <h1 style="margin-bottom:4px;">사용자 <code>{{ device_id|slice:":8" }}</code></h1>
   <p style="color:#6b7280; margin-top:0;">기기 ID <code>{{ device_id }}</code></p>
+  {% if can_download %}
+    <p><a class="button" href="{% url 'admin:chat_chatlog_user_download' device_id %}">전체 대화 다운로드</a> <small>스탯창 분석 보고서 제외</small></p>
+  {% endif %}
 
   <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:14px 0;">
     <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:10px 14px;"><div style="color:#6b7280;font-size:12px;">처음 쓴 날</div><b>{{ first|date:"Y-m-d H:i" }}</b></div>
@@ -34,20 +37,7 @@
     {% for d in strip %}<div style="flex:1; text-align:center;">{{ d.date|date:"j" }}</div>{% endfor %}
   </div>
 
-  <h2 style="font-size:15px;">게임도 하는 사람인지</h2>
-  {% if game_ids %}
-    <p style="margin:4px 0;">같은 브라우저의 게임 기기 번호(선물함 "내 기기 번호"와 같은 값, 앞 8자리): {% for g in game_ids %}<code>{{ g|slice:":8" }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
-    {% if game_rows %}
-    <table style="width:auto; min-width:320px;">
-      <thead><tr><th>게임</th><th>이용한 날</th><th>마지막</th></tr></thead>
-      <tbody>{% for r in game_rows %}<tr><td>{{ r.title }}</td><td>{{ r.days }}일</td><td>{{ r.last|date:"m/d" }}</td></tr>{% endfor %}</tbody>
-    </table>
-    {% else %}<p style="color:#9ca3af;">게임 앱을 연 기록은 아직 없습니다.</p>{% endif %}
-  {% else %}
-    <p style="color:#9ca3af; margin:4px 0;">게임 기기 ID가 연결되지 않았습니다(이 브라우저에서 게임을 연 적이 없거나, 게임 앱이 없습니다).</p>
-  {% endif %}
-
-  <h2 style="font-size:15px; margin-top:22px;">날짜별 대화(챗봇을 켠 순간부터 끈 순간까지가 한 방문)</h2>
+  <h2 style="font-size:15px;">날짜별 대화(챗봇을 켠 순간부터 끈 순간까지가 한 방문)</h2>
   {% for day in day_rows %}
   <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:12px 16px;margin-bottom:12px;">
     <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:6px;">
