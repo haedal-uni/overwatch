@@ -248,4 +248,4 @@ chat/rag/matchup_summaries.json
 *.md
 !README.md
 chat/static/chat/patch/
-config/pwa/icon_source.html
+!config/pwa/manifest.json
