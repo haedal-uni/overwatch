@@ -33,6 +33,7 @@ from chat.graph.canned import (  # noqa: F401
     try_canned_shortcut,
 )
 from chat.graph.state import ChatbotGraphState  # noqa: F401
+from chat.trace import build_trace
 from chat.domain.heroes import (  # noqa: F401
     HERO_ALIASES,
     HERO_NAME_TO_CANONICAL,
@@ -190,13 +191,19 @@ def route_after_generate(state: ChatbotGraphState) -> str:
     return "generate_suggested_questions"
 
 
-def build_chatbot_graph():
+def build_chatbot_graph(*, compound_experiment: bool = False):
     graph = StateGraph(ChatbotGraphState)
+
+    context_node, answer_node = merge_context_node, generate_answer_node
+    if compound_experiment:
+        from chat.graph.compound_experiment import generate_compound_answer, merge_compound_context
+
+        context_node, answer_node = merge_compound_context, generate_compound_answer
 
     graph.add_node("validate_input", validate_input_node)
     graph.add_node("parse_stats", parse_stats_from_text_node)
     graph.add_node("llm_parse_context", llm_parse_context_node)
-    graph.add_node("merge_context", merge_context_node)
+    graph.add_node("merge_context", context_node)
     graph.add_node("clarify_role_filter", clarify_role_filter_node)
     graph.add_node("clarify_focus_hero", clarify_focus_hero_node)
     graph.add_node("clarify_hero_context", clarify_hero_context_node)
@@ -205,7 +212,7 @@ def build_chatbot_graph():
     graph.add_node("build_retrieval_queries", build_retrieval_queries_node)
     graph.add_node("retrieve_docs", retrieve_docs_node)
     graph.add_node("judge_strategy", judge_strategy_node)
-    graph.add_node("generate_answer", generate_answer_node)
+    graph.add_node("generate_answer", answer_node)
     graph.add_node("generate_matchup_answer", generate_matchup_answer_node)
     graph.add_node("generate_recommend_card", generate_recommend_card_node)
     graph.add_node("generate_suggested_questions", generate_suggested_questions_node)
@@ -304,7 +311,14 @@ def run_chatbot_graph(
         final_state.get("has_stats"),
     )
 
-    return final_state.get("result", {"error": "응답 생성에 실패했습니다."})
+    result = final_state.get("result", {"error": "응답 생성에 실패했습니다."})
+    # 단계별 기록은 관리자 로그용이라 실패해도 답변에는 영향이 없게 한다(호출한 쪽이 응답에서 뺀다).
+    if isinstance(result, dict) and not result.get("error"):
+        try:
+            result = {**result, "trace": build_trace(final_state, result)}
+        except Exception:
+            logger.exception("[TRACE] 단계 기록 생성 실패")
+    return result
 
 
 def save_graph_png(compiled_graph, output_path="chatbot_graph.png"):

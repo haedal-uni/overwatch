@@ -67,8 +67,42 @@ def sanitize_answer_for_user(answer: str, keep_dash_bullets: bool = False) -> st
         lambda m: m.group(1) + re.sub(r"[ \t]+", " ", m.group(2)),
         sanitized,
     )
+    sanitized = join_broken_lines(sanitized)
     sanitized = re.sub(r"\n{3,}", "\n\n", sanitized)
     return sanitized.strip()
+
+
+_JOIN_LABEL_RE = re.compile(r"^[ \t]*[^:\n]{1,20}:[ \t]*\S")
+_JOIN_NEW_ITEM_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s|^\s*[^:\n]{1,20}:\s|^\s*[가-힣A-Za-z0-9 ·]{1,12}\s*[—(]")
+_JOIN_END_CHARS = ".!?…~:)」』\"'”’"
+
+
+def _word_char(ch: str) -> bool:
+    return bool(re.match(r"[가-힣A-Za-z0-9]", ch))
+
+
+def _is_broken_pair(first: str, second: str) -> bool:
+    """LLM이 낱말·문장 한가운데에서 줄을 바꾼 경우인지 본다(문장 끝 부호 없이 끊기고 이어지는 줄이 새 항목이 아닐 때)."""
+    a, b = first.rstrip(), second.strip()
+    if not a or not b or a[-1] in _JOIN_END_CHARS or not _word_char(a[-1]) or not _word_char(b[0]):
+        return False
+    if _JOIN_NEW_ITEM_RE.match(second):
+        return False
+    label = re.match(r"^[ \t]*[^:\n]{1,20}:[ \t]*(\S{1,2})$", a)
+    if label:  # "포지션: 시"처럼 라벨 뒤 값이 한두 글자에서 끊긴 경우
+        return True
+    return len(a) >= 25 and len(b) <= 30 and b[-1] in ".!?"
+
+
+def join_broken_lines(text: str) -> str:
+    """문장 중간에서 끊긴 줄을 다시 잇는다("포지션: 시\n그마의 …" → "포지션: 시그마의 …")."""
+    out: List[str] = []
+    for line in (text or "").split("\n"):
+        if out and line.strip() and _is_broken_pair(out[-1], line):
+            out[-1] = out[-1].rstrip() + line.lstrip()
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 _DASH_LINE_RE = re.compile(r"^\s*-\s+\S")
@@ -425,8 +459,9 @@ def fix_skill_keys(text: str, skill_keys: Dict[str, Dict[str, str]]) -> str:
     if not name_to_key:
         return text
     names = sorted(name_to_key, key=len, reverse=True)
+    # "불사조 승천/부활(Q)"의 "부활"을 다른 영웅의 스킬로 읽지 않도록 '/' 바로 뒤는 건너뛴다.
     pattern = re.compile(
-        r"(?<![가-힣A-Za-z])(" + "|".join(re.escape(n) for n in names) + r")\s*\(([^()]{1,10})\)"
+        r"(?<![가-힣A-Za-z/])(" + "|".join(re.escape(n) for n in names) + r")\s*\(([^()]{1,10})\)"
     )
 
     def _replace(match):
@@ -441,6 +476,35 @@ def fix_skill_keys(text: str, skill_keys: Dict[str, Dict[str, str]]) -> str:
         return f"{name}({shown})"
 
     return pattern.sub(_replace, text)
+
+
+def add_missing_skill_keys(text: str, skill_keys: Dict[str, Dict[str, str]]) -> str:
+    """답변에 단축키 없이 쓰인 스킬 이름의 첫 등장에 단축키를 붙인다(LLM이 괄호를 빼먹는 일이 잦다).
+    skill_keys는 이번 턴에 등장하는 영웅들의 표만 준다. 이미 어디선가 키와 함께 쓴 스킬, 영웅마다 키가 다른 이름은 건드리지 않는다."""
+    if not text or not skill_keys:
+        return text
+    name_to_keys: Dict[str, set] = {}
+    for skills in skill_keys.values():
+        for skill, key in skills.items():
+            name_to_keys.setdefault(skill, set()).add(key)
+    name_to_key = {name: next(iter(keys)) for name, keys in name_to_keys.items() if len(keys) == 1 and len(name) >= 2}
+    if not name_to_key:
+        return text
+    names = sorted(name_to_key, key=len, reverse=True)
+    alt = "|".join(re.escape(n) for n in names)
+    keyed = {m.group(1) for m in re.finditer(r"(?<![가-힣A-Za-z/])(" + alt + r")\s*\(([^()]{1,10})\)", text) if m.group(2).strip().lower() in _KEY_TOKENS}
+    seen = set(keyed)
+    pattern = re.compile(r"(?<![가-힣A-Za-z/])(" + alt + r")(?!\s*[(/])")
+
+    def _add(match):
+        name = match.group(1)
+        if name in seen:
+            return match.group(0)
+        seen.add(name)
+        correct = name_to_key[name]
+        return f"{name}({_UPPER_KEYS.get(correct, correct)})"
+
+    return pattern.sub(_add, text)
 
 
 # 원본 문서의 역할 표기(돌격/공격/지원)를 화면 용어(탱커/딜러/힐러)에 맞춘다.
@@ -733,6 +797,23 @@ def _flatten_quick_actions(lines: List[str]) -> List[str]:
     return out
 
 
+_LABEL_LINE_RE = re.compile(r"^\s*([가-힣A-Za-z0-9 ]{1,8}):\s*(\S.*)$")
+
+
+def _merge_same_label_lines(lines: List[str]) -> List[str]:
+    """바로 이어진 줄이 같은 항목 이름("거리:")으로 시작하면 앞 줄 뒤에 내용을 이어 붙여 이름이 두 번 나오지 않게 한다."""
+    out: List[str] = []
+    prev = None
+    for line in lines:
+        m = _LABEL_LINE_RE.match(line)
+        if m and prev and m.group(1).strip() == prev and out:
+            out[-1] = out[-1].rstrip() + " " + m.group(2).strip()
+            continue
+        prev = m.group(1).strip() if m else None
+        out.append(line)
+    return out
+
+
 def tidy_simple_sections(answer: str, quick_actions: bool = False) -> str:
     """간단히 답변의 섹션 모양을 맞춘다(할 일 줄의 제목·번호 떼기, "운영 팁" 항목의 "- ", 제목 앞 빈 줄)."""
     if not answer:
@@ -740,7 +821,7 @@ def tidy_simple_sections(answer: str, quick_actions: bool = False) -> str:
     lines = answer.split("\n")
 
     if quick_actions:
-        lines = _flatten_quick_actions(lines)
+        lines = _merge_same_label_lines(_flatten_quick_actions(lines))
 
     in_tips = False
     for i, line in enumerate(lines):
@@ -804,10 +885,49 @@ _KNOWN_SLIPS = [
 ]
 
 
+_KO_DIGITS = {"일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9}
+_KO_NUMBER_RE = re.compile(
+    r"(?<![가-힣0-9])((?:[일이삼사오육칠팔구]?백)?(?:[일이삼사오육칠팔구]?십)?[일이삼사오육칠팔구]?)\s*(퍼센트|미터|초(?![반기과보월]))"
+)
+
+
+def _korean_number_value(token: str):
+    """한자어 수("삼십", "이십오", "백")를 정수로. 읽을 수 없거나 한 글자 "일"/"이"면 None."""
+    if not token or token in ("일", "이"):
+        return None
+    total, rest = 0, token
+    for mark, unit in (("백", 100), ("십", 10)):
+        if mark in rest:
+            head, rest = rest.split(mark, 1)
+            if len(head) > 1 or (head and head not in _KO_DIGITS):
+                return None
+            total += (_KO_DIGITS[head] if head else 1) * unit
+    if rest:
+        if len(rest) > 1 or rest not in _KO_DIGITS:
+            return None
+        total += _KO_DIGITS[rest]
+    return total or None
+
+
+_DIGIT_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(퍼센트|미터)(?![가-힣]*터)")
+
+
+def digits_for_korean_numbers(text: str) -> str:
+    """"삼십 퍼센트" 같은 수치 표기를 "30%"로 바꾼다(퍼센트·미터·초 앞의 한자어 수만)."""
+    def repl(m):
+        value = _korean_number_value(m.group(1))
+        if value is None:
+            return m.group(0)
+        unit = {"퍼센트": "%", "미터": "m", "초": "초"}[m.group(2)]
+        return f"{value}{unit}"
+    return _DIGIT_UNIT_RE.sub(lambda m: m.group(1) + ("%" if m.group(2) == "퍼센트" else "m"), _KO_NUMBER_RE.sub(repl, text))
+
+
 def fix_known_slips(text: str) -> str:
     """답변·추천 질문에서 LLM이 자주 내는 오타·은어를 고친다."""
     if not text:
         return text
+    text = digits_for_korean_numbers(text)
     for pattern, repl in _KNOWN_SLIPS:
         text = pattern.sub(repl, text)
     return text

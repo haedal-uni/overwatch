@@ -461,6 +461,31 @@ def skill_tag_section(tag: Optional[str]) -> Optional[str]:
     return f"'{tag}' 태그가 붙은 스킬(원본 문서 전체, {len(heroes)}명)\n" + "\n".join(lines)
 
 
+def _doc_section(start: str, stop: str) -> Optional[str]:
+    """원본 문서에서 `start` 제목 줄 다음부터 `stop` 중 하나로 시작하는 줄 앞까지."""
+    lines = (read_source_markdown() or "").split("\n")
+    for i, line in enumerate(lines):
+        if line.strip() == start:
+            body = []
+            for nxt in lines[i + 1:]:
+                if any(nxt.startswith(s) for s in stop):
+                    break
+                body.append(nxt)
+            return "\n".join(body).strip() or None
+    return None
+
+
+def map_feature_section() -> Optional[str]:
+    """맵 이름 없이 맵 특징만 말한 질문에 넣을 전장 구조 태그·조합 태그·포지션 묶음 원문."""
+    parts = [
+        ("전장 구조 태그", _doc_section("## 3. 전장 구조 태그", ("## ", "# "))),
+        ("조합 태그", _doc_section("## 2. 조합 태그", ("## ", "# "))),
+        ("포지션 묶음", _doc_section("## 5.1 포지션 묶음", ("## ", "# "))),
+    ]
+    text = "\n\n".join(f"## {name}\n{body}" for name, body in parts if body)
+    return text or None
+
+
 _source_lines_cache: Optional[List[str]] = None
 # 목록 항목의 이름 부분("- 마이크로 미사일(E): ..."의 "마이크로 미사일(E)").
 _LIST_ITEM_LABEL_RE = re.compile(r"^\s*-\s+([^:;|\n]{1,40}?)\s*:")

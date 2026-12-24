@@ -79,7 +79,12 @@ SHIELD_ONLY_MIN_DEALER_AVG = 3000
 SHIELD_ONLY_MAX_KILLS = 1
 SHIELD_ONLY_REASON = "공격 스킬을 거의 쓰지 않고 방벽만 든 판 — 경감·데스를 잘했다고 보지 않으며 평가하지 않음"
 
-SWITCHED_HERO_REASON = "경감 기술이 없는 영웅인데 경감이 찍힘 — 판 도중 다른 영웅을 하다 바꿔 다른 영웅의 기록이 섞였다"
+SWITCHED_HERO_REASON = "경감 기술이 없는 영웅인데 경감이 찍힘 — 판 도중 영웅을 바꿔 다른 영웅의 기록이 섞였을 수 있다"
+
+# 처치가 약점이 아니면 피해 총량을 약점으로 보지 않는 저격 영웅(메인 딜러).
+PICK_HEROES = ("위도우메이커", "한조")
+
+TEAM_COLLAPSE_NOTE = "팀 전체가 많이 쓰러진 판 — 이 영웅만의 문제로 보지 않음"
 
 
 def _profile(entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -270,14 +275,20 @@ def team_context(entries: List[Dict[str, Any]]) -> Optional[Dict[str, Dict[str, 
         if len(known) < MIN_HEROES_FOR_TEAM_CONTEXT:
             return None
 
+    # 받은 피해 어림은 양 팀 전원의 피해량이 있어야 공평하다.
+    teams = [[e for e in entries if e["team"] == team] for team in ("my", "enemy")]
+    complete = len(teams[0]) == len(teams[1]) and all(
+        e["stats"]["damage"] is not None for team in teams for e in team
+    )
+
     context = {}
     for team, other in (("my", "enemy"), ("enemy", "my")):
-        received = _team_sum(entries, other, "damage") or 0
+        received = (_team_sum(entries, other, "damage") or 0) if complete else None
         healing = _team_sum(entries, team, "healing", roles={"support"})
         context[team] = {
             "received_damage": received,
             "support_healing": healing,
-            "heal_ratio": (healing / received) if (healing is not None and received > 0) else None,
+            "heal_ratio": (healing / received) if (healing is not None and received) else None,
             "support_deaths": _team_sum(entries, team, "deaths", roles={"support"}),
             "frontline_deaths": _team_sum(entries, team, "deaths", roles={"tank", "damage"}),
         }
@@ -288,6 +299,102 @@ def _much_more(a: Optional[float], b: Optional[float]) -> bool:
     if a is None or b is None:
         return False
     return a >= b * MUCH_MORE_DEATH_RATIO and a - b >= MUCH_MORE_DEATH_GAP
+
+
+def team_collapse(entries: List[Dict[str, Any]]) -> Optional[Dict[str, float]]:
+    """우리팀이 탱커·딜러·힐러 모두 상대보다 많이 쓰러졌고 합계도 크게 많으면 {my, enemy} 데스."""
+    teams = {
+        team: [e for e in entries if e["team"] == team and e["stats"]["deaths"] is not None]
+        for team in ("my", "enemy")
+    }
+    # 인원이 다르면(나간 사람·일부만 입력) 합계를 견줄 수 없다.
+    if len(teams["my"]) != len(teams["enemy"]) or len(teams["my"]) < MIN_HEROES_FOR_TEAM_CONTEXT:
+        return None
+    for role in ("tank", "damage", "support"):
+        ours = _team_sum(entries, "my", "deaths", roles={role})
+        theirs = _team_sum(entries, "enemy", "deaths", roles={role})
+        if ours is None or theirs is None or ours <= theirs:
+            return None
+    totals = {team: _team_sum(entries, team, "deaths") for team in ("my", "enemy")}
+    return totals if _much_more(totals["my"], totals["enemy"]) else None
+
+
+def death_outlier(entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """우리팀에서 혼자 유독 많이 쓰러진 영웅(나머지 팀원 평균의 1.4배·3회 이상). 없으면 None."""
+    ours = [e for e in entries if e["team"] == "my" and e["stats"]["deaths"] is not None]
+    if len(ours) < MIN_HEROES_FOR_TEAM_CONTEXT:
+        return None
+    top, second = sorted(ours, key=lambda e: e["stats"]["deaths"], reverse=True)[:2]
+    others = _mean([e["stats"]["deaths"] for e in ours if e is not top])
+    if top["stats"]["deaths"] == second["stats"]["deaths"] or not _much_more(top["stats"]["deaths"], others):
+        return None
+    return top
+
+
+# 팀 합계 피해가 상대의 이 비율 이하면 화력 열세, 이상이면 밀리지 않은 것.
+LOW_DAMAGE_RATIO, EVEN_DAMAGE_RATIO = 0.8, 0.9
+
+
+def team_collapse_clues(entries: List[Dict[str, Any]]) -> List[str]:
+    """팀이 밀린 이유로 스탯에서 확인되는 단서들."""
+    clues: List[str] = []
+    context = team_context(entries)
+    if context and context["my"]["received_damage"] is not None:
+        ours, theirs = context["enemy"]["received_damage"], context["my"]["received_damage"]
+        if theirs and ours <= theirs * LOW_DAMAGE_RATIO:
+            clues.append(
+                f"팀 피해량이 상대의 {ours / theirs:.0%}({_fmt(ours)} 대 {_fmt(theirs)}) — 화력에서 밀려 상대를 밀어내지 못했다"
+            )
+        elif theirs and ours >= theirs * EVEN_DAMAGE_RATIO:
+            clues.append(
+                "팀 피해량은 상대에게 밀리지 않았다 — 피해가 처치로 이어지지 않았다(대상이 갈렸거나 마무리가 안 됐을 수 있다)"
+            )
+        my_ratio, enemy_ratio = context["my"]["heal_ratio"], context["enemy"]["heal_ratio"]
+        if my_ratio is not None and enemy_ratio:
+            if my_ratio < enemy_ratio * HEALING_OPPORTUNITY_RATIO:
+                clues.append("받은 피해에 비해 치유가 상대 힐러진보다 적었다")
+            elif my_ratio >= enemy_ratio:
+                clues.append("받은 피해 대비 치유는 상대 못지않았다 — 치유량 부족이 주된 원인으로 보이지 않는다")
+
+    for role, text in (
+        ("support", "힐러진이 특히 많이 쓰러졌다({}) — 힐러가 노려졌고 지켜지지 않았을 수 있다"),
+        ("tank", "탱커가 특히 많이 쓰러졌다({}) — 앞에서 버티는 시간이 짧았을 수 있다"),
+    ):
+        ours = _team_sum(entries, "my", "deaths", roles={role})
+        theirs = _team_sum(entries, "enemy", "deaths", roles={role})
+        if _much_more(ours, theirs):
+            clues.append(text.format(f"{_fmt(ours)} 대 {_fmt(theirs)}"))
+
+    known = [e for e in entries if e["stats"]["damage"] is not None]
+    our_deaths = [e["stats"]["deaths"] for e in entries if e["team"] == "my" and e["stats"]["deaths"] is not None]
+    if known and our_deaths:
+        top = max(known, key=lambda e: e["stats"]["damage"])
+        deaths = top["stats"]["deaths"]
+        if top["team"] == "enemy" and deaths is not None and deaths <= _mean(our_deaths) * 0.5:
+            clues.append(
+                f"상대 {top['hero']}이(가) 거의 쓰러지지 않으면서 판에서 가장 많은 피해를 냈다 — 견제하지 못했다"
+            )
+    return clues
+
+
+def format_team_collapse(entries: List[Dict[str, Any]]) -> str:
+    totals = team_collapse(entries)
+    if not totals:
+        return ""
+    line = (
+        f"- 팀 전체 패턴: 우리팀은 탱커·딜러·힐러 모두 상대보다 많이 쓰러졌다(데스 합계 "
+        f"{_fmt(totals['my'])} 대 {_fmt(totals['enemy'])}). 한 사람만의 문제가 아니라 팀 전체가 밀렸다."
+    )
+    outlier = death_outlier(entries)
+    if outlier:
+        line += (
+            f" 그중 {outlier['hero']}의 데스({_fmt(outlier['stats']['deaths'])})가 팀원보다 유독 많다 — "
+            "먼저 잘려 수가 모자란 채 싸운 때가 있었을 수 있다."
+        )
+    clues = team_collapse_clues(entries)
+    if clues:
+        return line + " 스탯에서 보이는 단서: " + " / ".join(clues) + "."
+    return line + " 수치에서는 뚜렷한 원인이 드러나지 않는다."
 
 
 def _healing_shortfall_reason(
@@ -308,7 +415,10 @@ def _healing_shortfall_reason(
     if _much_more(own["support_deaths"], other["support_deaths"]):
         return "힐러진이 상대보다 크게 많이 쓰러졌다 — 과제는 힐러진 생존·보호"
     if _much_more(own["frontline_deaths"], other["frontline_deaths"]):
-        return "탱커·딜러가 상대보다 크게 많이 쓰러졌다 — 힐이 닿기 전에 쓰러지는 교전이 문제"
+        return (
+            "탱커·딜러가 상대보다 크게 많이 쓰러졌다 — 힐이 닿기 전에 쓰러졌는지 "
+            "힐이 모자라 쓰러졌는지는 스탯만으로 알 수 없다"
+        )
     return None
 
 
@@ -393,6 +503,8 @@ def judge_entry(
 
     if entry["type"] == "sub_damage" and _verdict("kills") != "약점":
         _soften("damage", "서브 딜러는 처치가 부족하지 않으면 피해 총량을 약점으로 보지 않음")
+    if entry["hero"] in PICK_HEROES and _verdict("kills") != "약점":
+        _soften("damage", "저격 영웅은 처치가 부족하지 않으면 피해 총량을 약점으로 보지 않음")
     if entry["type"] == "sub_support" and _verdict("healing") == "강점":
         _soften("kills", "치유량이 강점인 서브 힐러")
         _soften("damage", "치유량이 강점인 서브 힐러")
@@ -400,6 +512,11 @@ def judge_entry(
         reason = _healing_shortfall_reason(entry, _verdict("deaths"), context)
         if reason:
             _soften("healing", reason)
+    if (
+        entry["team"] == "my" and _verdict("deaths") == "약점"
+        and team_collapse(entries) and death_outlier(entries) is not entry
+    ):
+        result["deaths"]["reason"] = TEAM_COLLAPSE_NOTE
 
     mitigation = entry["stats"]["mitigation"]
     profile = _profile(entry)
@@ -580,15 +697,23 @@ def format_team_context(context: Optional[Dict[str, Dict[str, Any]]]) -> str:
     if not context:
         return ""
     parts = []
+    complete = context["my"]["received_damage"] is not None
     for team in ("my", "enemy"):
         c = context[team]
-        ratio = f"{c['heal_ratio']:.2f}" if c["heal_ratio"] is not None else "?"
+        if complete:
+            ratio = f"{c['heal_ratio']:.2f}" if c["heal_ratio"] is not None else "?"
+            healing = (
+                f"받은 피해 {_fmt(c['received_damage'])} 대비 힐러진 치유 "
+                f"{_fmt(c['support_healing'])}(비율 {ratio})"
+            )
+        else:
+            healing = f"힐러진 치유 {_fmt(c['support_healing'])}"
         parts.append(
-            f"{TEAM_LABELS[team]} 받은 피해 {_fmt(c['received_damage'])} 대비 힐러진 치유 "
-            f"{_fmt(c['support_healing'])}(비율 {ratio}), 힐러진 데스 {_fmt(c['support_deaths'])}, "
+            f"{TEAM_LABELS[team]} {healing}, 힐러진 데스 {_fmt(c['support_deaths'])}, "
             f"탱커·딜러 데스 {_fmt(c['frontline_deaths'])}"
         )
-    return "- 팀 상황(받은 피해는 상대 총 피해량으로 어림): " + " / ".join(parts)
+    note = "(받은 피해는 상대 총 피해량으로 어림)" if complete else ""
+    return f"- 팀 상황{note}: " + " / ".join(parts)
 
 
 def _format_entry_verdicts(entry, verdicts) -> str:
@@ -624,6 +749,9 @@ def stat_verdict_text(
     context_line = format_team_context(context)
     if context_line:
         lines.append(context_line)
+    collapse_line = format_team_collapse(entries)
+    if collapse_line:
+        lines.append(collapse_line)
     if not only_me and include_ranking:
         ranking = format_score_ranking(entries, context)
         if ranking:

@@ -48,10 +48,34 @@ def safe_json_loads(text: str, default: Any) -> Any:
         fence_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', cleaned)
         if fence_match:
             cleaned = fence_match.group(1).strip()
-        return json.loads(cleaned)
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            # 모델이 키나 값 한가운데에 줄바꿈 문자를 끼워 넣는 경우가 있어("target_\nenemy"), 문자열 안의 줄바꿈만 지우고 다시 읽는다.
+            return json.loads(_drop_newlines_in_strings(cleaned))
     except Exception:
         logger.warning("JSON 파싱 실패. raw=%s", text)
         return default
+
+
+def _drop_newlines_in_strings(text: str) -> str:
+    out = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            elif ch in "\r\n":
+                continue
+        elif ch == '"':
+            in_string = True
+        out.append(ch)
+    return "".join(out)
 
 
 def retrieve_documents(retriever: Any, query: str) -> List[Any]:
