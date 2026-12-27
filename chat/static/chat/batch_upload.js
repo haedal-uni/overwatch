@@ -11,6 +11,9 @@
 
   let timer = null;
   let bar = null;
+  let polling = false;
+
+  const isOpen = (j) => (j.done || 0) + (j.failed || 0) < j.total;
 
   const csrf = () => {
     const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
@@ -22,13 +25,20 @@
       return Array.isArray(v) ? v : [];
     } catch (e) { return []; }
   };
-  const store = (jobs) => { try { localStorage.setItem(KEY, JSON.stringify(jobs.slice(-5))); } catch (e) { /* 저장이 막힌 브라우저 */ } };
+  const store = (jobs) => { try { localStorage.setItem(KEY, JSON.stringify(jobs.slice(-20))); } catch (e) { /* 저장이 막힌 브라우저 */ } };
 
   function injectStyle() {
     if (document.getElementById("batchStyle")) return;
     const st = document.createElement("style");
     st.id = "batchStyle";
     st.textContent = `
+      @media (min-width: 768px) {
+        .save-modal.bt-upload-choice { max-width: 720px; }
+        .bt-upload-choice br.bt-br { display: none; }
+      }
+      @media (max-width: 767px) {
+        .save-modal.bt-upload-choice .save-modal-header { margin-bottom: 20px; }
+      }
       .bt-choice { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
       .bt-choice button { text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--soft); color: var(--text); cursor: pointer; font: inherit; }
       .bt-choice button:hover { border-color: var(--primary); }
@@ -70,7 +80,8 @@
     injectStyle();
     const { overlay, box } = modal("스탯창 올리기", "", '<div class="bt-choice">' +
       '<button type="button" data-mode="single"><b>하나만 분석하기</b><span>스탯창 한 장을 올리고 바로 분석 결과와 피드백을 봐요.</span></button>' +
-      '<button type="button" data-mode="batch"><b>일괄 올리기</b><span>여러 장을 한 번에 올려 내 기록에 쌓아요. 이긴 판과 진 판을 따로 올리면 승패가 함께 기록돼요.</span></button></div>');
+      '<button type="button" data-mode="batch"><b>일괄 올리기</b><span>여러 장을 한 번에 올려 내 기록에 쌓아요.<br class="bt-br"> 이긴 판과 진 판을 따로 올리면 승패가 함께 기록돼요.</span></button></div>');
+    box.classList.add("bt-upload-choice");
     box.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       overlay.remove();
       if (b.dataset.mode === "single") handlers.single();
@@ -126,6 +137,7 @@
     const jobs = load();
     jobs.push({ id: data.job_id, result, total: data.total, saved: [], done: 0, failed: 0, ts: Date.now() });
     store(jobs);
+    render();
     start();
   }
 
@@ -142,26 +154,30 @@
   }
 
   async function poll() {
-    const jobs = load();
-    let open = false;
-    for (const job of jobs) {
-      if (job.dismissed) continue;
-      try {
-        const res = await fetch("/chat/api/scoreboard/batch/" + job.id + "/");
-        if (res.status === 404) { job.gone = true; continue; }
-        if (!res.ok) { open = true; continue; }
-        const data = await res.json();
-        collect(job, data);
-        job.done = data.done;
-        job.failed = data.failed;
-        job.total = data.total;
-        job.errors = (data.images || []).filter((i) => i.status === "failed").map((i) => i.error).filter(Boolean);
-        if (data.done + data.failed < data.total) open = true;
-      } catch (e) { open = true; }
-    }
-    store(jobs.filter((j) => !j.gone));
+    if (polling) return;
+    polling = true;
+    const checked = new Map();
+    try {
+      for (const job of load()) {
+        try {
+          const res = await fetch("/chat/api/scoreboard/batch/" + job.id + "/");
+          if (res.status === 404) { checked.set(job.id, null); continue; }
+          if (!res.ok) continue;
+          const data = await res.json();
+          collect(job, data);
+          job.done = data.done;
+          job.failed = data.failed;
+          job.total = data.total;
+          job.errors = (data.images || []).filter((i) => i.status === "failed").map((i) => i.error).filter(Boolean);
+          checked.set(job.id, job);
+        } catch (e) { /* 다음 확인 때 다시 */ }
+      }
+    } finally { polling = false; }
+    // 확인하는 동안 새로 올리거나 닫은 작업이 있을 수 있어, 지금 목록에 확인한 결과만 덮어쓴다.
+    const jobs = load().map((j) => (checked.has(j.id) ? checked.get(j.id) : j)).filter(Boolean);
+    store(jobs);
     render();
-    if (!open) stop();
+    if (!jobs.some(isOpen)) stop();
   }
 
   function start() {
@@ -170,32 +186,45 @@
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  function dismiss(id) {
-    store(load().filter((j) => j.id !== id));
+  function dismiss(ids) {
+    store(load().filter((j) => !ids.includes(j.id)));
     render();
   }
 
+  // 올린 묶음 여러 개를 막대 하나에 합쳐 보여 준다.
   function render() {
     injectStyle();
-    const jobs = load().filter((j) => !j.dismissed);
+    const jobs = load();
     if (!jobs.length) { if (bar) { bar.remove(); bar = null; } return; }
-    const job = jobs[jobs.length - 1];
-    const finished = (job.done || 0) + (job.failed || 0) >= job.total;
+    const finished = !jobs.some(isOpen);
     if (!bar) { bar = document.createElement("div"); bar.className = "bt-bar"; document.body.appendChild(bar); }
-    const pct = job.total ? Math.round((((job.done || 0) + (job.failed || 0)) / job.total) * 100) : 0;
-    let html = '<div class="bt-top"><span class="bt-title">' + (finished ? "일괄 분석을 마쳤어요" : "일괄 분석 중") + " · " + RESULT_LABELS[job.result] +
-      '</span>' + (finished ? '<button type="button" class="bt-x" data-bt-close aria-label="닫기">×</button>' : "") + "</div>";
+    const sum = (key) => jobs.reduce((n, j) => n + (j[key] || 0), 0);
+    const total = sum("total");
+    const done = sum("done");
+    const failed = sum("failed");
+    const labels = Object.keys(RESULT_LABELS).map((r) => {
+      const n = jobs.filter((j) => j.result === r).reduce((a, j) => a + j.total, 0);
+      return n ? RESULT_LABELS[r] + " " + n + "장" : "";
+    }).filter(Boolean).join(" · ");
+    let html = '<div class="bt-top"><span class="bt-title">' + (finished ? "일괄 분석을 마쳤어요" : "일괄 분석 중") +
+      '</span>' + (finished ? '<button type="button" class="bt-x" data-bt-close aria-label="닫기">×</button>' : "") + "</div>" +
+      '<div class="bt-sub">' + labels + "</div>";
     if (finished) {
-      html += '<div class="bt-sub">' + job.total + "장 중 " + (job.done || 0) + "장을 내 기록에 넣었어요" + (job.failed ? " · " + job.failed + "장은 분석하지 못했어요" + (job.errors && job.errors[0] ? " (" + job.errors[0] + ")" : "") : "") + "</div>" +
-        '<div class="bt-actions"><button type="button" data-bt-records>내 기록 보기</button></div>';
+      const error = jobs.flatMap((j) => j.errors || [])[0];
+      html += '<div class="bt-sub">' + total + "장 중 " + done + "장을 내 기록에 넣었어요" + (failed ? " · " + failed + "장은 분석하지 못했어요" + (error ? " (" + error + ")" : "") : "") + "</div>";
     } else {
-      html += '<div class="bt-track"><div class="bt-fill" style="width:' + pct + '%"></div></div><div class="bt-sub">' + ((job.done || 0) + (job.failed || 0)) + " / " + job.total + "장 분석됨 · 창을 닫아도 서버가 계속 분석해요</div>";
+      const pct = total ? Math.round(((done + failed) / total) * 100) : 0;
+      html += '<div class="bt-track"><div class="bt-fill" style="width:' + pct + '%"></div></div><div class="bt-sub">' + (done + failed) + " / " + total + "장 분석됨 · 창을 닫아도 서버가 계속 분석해요</div>";
     }
+    html += '<div class="bt-actions"><button type="button" data-bt-more>이어서 더 올리기</button>' +
+      (finished ? '<button type="button" data-bt-records>내 기록 보기</button>' : "") + "</div>";
     bar.innerHTML = html;
+    const ids = jobs.map((j) => j.id);
+    bar.querySelector("[data-bt-more]").addEventListener("click", openBatch);
     const closeBtn = bar.querySelector("[data-bt-close]");
-    if (closeBtn) closeBtn.addEventListener("click", () => dismiss(job.id));
+    if (closeBtn) closeBtn.addEventListener("click", () => dismiss(ids));
     const rec = bar.querySelector("[data-bt-records]");
-    if (rec) rec.addEventListener("click", () => { dismiss(job.id); if (window.MatchRecords) window.MatchRecords.openRecords(); });
+    if (rec) rec.addEventListener("click", () => { dismiss(ids); if (window.MatchRecords) window.MatchRecords.openRecords(); });
   }
 
   // 들어올 때 끝나지 않은 작업이 있으면 이어서 확인한다.

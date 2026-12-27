@@ -17,7 +17,9 @@ from chat.rag import components as chatbot_service
 from chat.domain.heroes import ROLE_HEROES, normalize_hero_name
 from chat.rag.llm_utils import call_llm_text, safe_json_loads
 from chat.domain.prompts import stat_judgement_rules, stat_verdict_block
-from chat.domain.stat_verdicts import entries_from_scoreboard_rows, score_basis_label, score_report_rows
+from chat.domain.stat_verdicts import (
+    entries_from_scoreboard_rows, score_basis_label, score_report_rows, team_collapse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +155,8 @@ ENEMY_HEADER_HEIGHT_RATIO = 0.0
 HEADER_DETECT_SATURATION_DIFF_THRESHOLD = 35
 # 채도를 샘플링할 밴드 높이(team_box 높이 대비, 행 하나 정도).
 HEADER_DETECT_SAMPLE_BAND_RATIO = 1 / 6
+# 채도가 팀 색 행의 이 비율보다 낮은 줄은 회색 제목줄로 본다.
+HEADER_ROW_SATURATION_RATIO = 0.5
 
 # hero crop은 세로 중앙부만 쓴다 — 위/아래 경계는 옆 행 픽셀이 섞이기 쉽다.
 HERO_CROP_VERTICAL_TRIM = 0.08
@@ -1038,7 +1042,10 @@ def _compute_player_area(y_range: Tuple[int, int], header_height: int) -> Tuple[
 
 
 def _detect_ally_header_height(cv2, np, image, team_box: Dict[str, int]) -> Dict[str, Any]:
-    """아군 team_box에 헤더가 남아있는지 맨 위·아래 행의 채도 차이로 판별한다."""
+    """아군 team_box에 남은 헤더(회색 제목줄) 높이를 잰다.
+
+    맨 위·아래 띠의 채도 차이가 크면, 위에서부터 채도가 낮은 줄이 이어지는 만큼만 헤더로 본다.
+    """
     x0, x1, y0, y1 = team_box["x0"], team_box["x1"], team_box["y0"], team_box["y1"]
     total_height = y1 - y0
     band_h = max(1, int(round(total_height * HEADER_DETECT_SAMPLE_BAND_RATIO)))
@@ -1050,19 +1057,22 @@ def _detect_ally_header_height(cv2, np, image, team_box: Dict[str, int]) -> Dict
     if band_h * 2 > total_height:
         return info
 
-    top_band = image[y0:y0 + band_h, x0:x1]
-    bottom_band = image[max(y0, y1 - band_h):y1, x0:x1]
-    if top_band.size == 0 or bottom_band.size == 0:
+    region = image[y0:y1, x0:x1]
+    if region.size == 0:
         return info
 
-    top_sat = float(cv2.cvtColor(top_band, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
-    bottom_sat = float(cv2.cvtColor(bottom_band, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
+    row_sat = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)[:, :, 1].mean(axis=1)
+    top_sat = float(row_sat[:band_h].mean())
+    bottom_sat = float(row_sat[-band_h:].mean())
     diff = abs(top_sat - bottom_sat)
-    detected = diff >= HEADER_DETECT_SATURATION_DIFF_THRESHOLD
+    height = 0
+    if diff >= HEADER_DETECT_SATURATION_DIFF_THRESHOLD:
+        colored = np.flatnonzero(row_sat >= bottom_sat * HEADER_ROW_SATURATION_RATIO)
+        height = int(colored[0]) if colored.size else 0
     info.update({
         "top_mean_saturation": round(top_sat, 1), "bottom_mean_saturation": round(bottom_sat, 1),
-        "saturation_diff": round(diff, 1), "header_detected": detected,
-        "header_height": band_h if detected else 0,
+        "saturation_diff": round(diff, 1), "header_detected": height > 0,
+        "header_height": height,
     })
     return info
 
@@ -2221,6 +2231,20 @@ def _leaver_note(my_count: int, enemy_count: int) -> str:
     )
 
 
+def _team_totals_line(label: str, team: List[Dict[str, Any]]) -> str:
+    """팀 합계 한 줄. 값이 하나라도 빠진 항목은 합계를 내지 않는다."""
+    parts = []
+    for name, pick in (
+        ("처치", lambda e: e["kda"]["kill"]), ("죽음", lambda e: e["kda"]["death"]),
+        ("피해량", lambda e: e["damage"]), ("치유량", lambda e: e["healing"]),
+        ("경감량", lambda e: e["mitigation"]),
+    ):
+        values = [pick(e) for e in team]
+        if values and all(v is not None for v in values):
+            parts.append(f"{name} {sum(values):,}")
+    return f"{label} 합계: " + ", ".join(parts) if parts else ""
+
+
 TEAM_FEEDBACK_PROMPT_TEMPLATE = """너는 오버워치2 코치다. 방금 TAB 점수판에서
 추출한 이번 판 결과를 보고 코칭 피드백을 작성해라.
 
@@ -2229,6 +2253,9 @@ TEAM_FEEDBACK_PROMPT_TEMPLATE = """너는 오버워치2 코치다. 방금 TAB �
 
 상대팀:
 {enemy_team_text}
+
+{team_totals}
+팀 합계 숫자는 위 합계만 그대로 쓰고 직접 더하지 마라.
 
 {stat_verdicts}
 
@@ -2252,10 +2279,27 @@ TEAM_FEEDBACK_PROMPT_TEMPLATE = """너는 오버워치2 코치다. 방금 TAB �
 
 {{
   "overview": "우리팀과 상대팀의 처치/죽음/피해량/치유량/경감량을 비교한 전체 교전 흐름 요약",
-  "good_points": "우리팀에서 좋았던 점(높은 피해량/치유량, 낮은 데스, 높은 경감량 등)",
-  "concerns": "아쉬웠던 점(위 스탯 판정에서 약점으로 나온 지표만, 역할 기준으로. 약점 판정이 없으면 뚜렷한 약점이 없었다고 써라)",
-  "next_tips": "다음 판 개선 방향(탱커/딜러/힐러 관점에서 바로 적용 가능한 운영 팁)"
+  "good_points": "{good_points_guide}",
+  "concerns": "{concerns_guide}",
+  "next_tips": "{next_tips_guide}"
 }}"""
+
+
+# 팀 피드백 JSON 칸 설명: 평소 판 / 팀 전체가 많이 쓰러진 판.
+TEAM_FEEDBACK_GUIDES = {
+    "good_points_guide": "우리팀에서 좋았던 점(높은 피해량/치유량, 낮은 데스, 높은 경감량 등)",
+    "concerns_guide": "아쉬웠던 점(위 스탯 판정에서 약점으로 나온 지표만, 역할 기준으로. 약점 판정이 없으면 뚜렷한 약점이 없었다고 써라)",
+    "next_tips_guide": "다음 판 개선 방향(탱커/딜러/힐러 관점에서 바로 적용 가능한 운영 팁)",
+}
+COLLAPSE_FEEDBACK_GUIDES = {
+    "good_points_guide": "위 스탯 판정에서 강점으로 나온 것만 1~2문장. 강점이 없으면 뚜렷한 강점이 없었다고만 써라. 노력했다·힘을 보탰다 같은 위로는 쓰지 마라",
+    "concerns_guide": (
+        "팀이 왜 밀렸는지를 3~5문장으로 분석해라. 개인 지표를 하나씩 나열하지 마라. 위 '팀 전체 패턴'의 단서를 원인과 결과로 잇고, "
+        "두 팀 영웅의 사거리·접근 수단·힐러를 지키는 수단·상대 핵심 영웅을 막는 수단의 차이가 그 결과에 어떻게 이어졌는지 "
+        "영웅 이름을 들어 설명해라. 조합에서 짚은 원인은 '~였을 수 있다'로 써라. 유독 데스가 많다고 적힌 영웅은 이름으로 부르되 탓하지 마라"
+    ),
+    "next_tips_guide": "위 원인을 하나씩 푸는 팀 행동 2~3가지(누가 어떤 기술로 무엇을 할지, 필요하면 교체할 영웅). '생존을 우선하라'처럼 아무 판에나 맞는 말은 쓰지 마라",
+}
 
 
 def _generate_team_feedback(llm, my_team: List[Dict[str, Any]], enemy_team: List[Dict[str, Any]], enemy_ok: bool, low_hero_recognition: bool) -> Dict[str, str]:
@@ -2278,12 +2322,17 @@ def _generate_team_feedback(llm, my_team: List[Dict[str, Any]], enemy_team: List
     prompt = TEAM_FEEDBACK_PROMPT_TEMPLATE.format(
         stat_judgement_rules=stat_judgement_rules(),
         stat_verdicts=stat_verdict_block(entries),
+        team_totals=chr(10).join(filter(None, (
+            _team_totals_line("우리팀", my_team),
+            _team_totals_line("상대팀", enemy_team) if enemy_ok else "",
+        ))),
         my_team_role_order=my_team_role_order,
         my_team_text=_format_team_for_feedback(my_team),
         enemy_team_text=_format_team_for_feedback(enemy_team) if enemy_ok else "인식 실패/정보 부족",
         opponent_instruction=opponent_instruction,
         recognition_instruction=recognition_instruction,
         leaver_note=_leaver_note(len(my_team), len(enemy_team)),
+        **(COLLAPSE_FEEDBACK_GUIDES if team_collapse(entries) else TEAM_FEEDBACK_GUIDES),
     )
     try:
         raw = call_llm_text(llm, prompt)
@@ -2481,6 +2530,26 @@ def build_scoreboard_report(
 # ============================================================
 # 전체 파이프라인
 # ============================================================
+
+def recognize_heroes(image_bytes: bytes) -> List[Dict[str, Any]]:
+    """영웅 인식(OpenCV)만 다시 한다(Gemini 호출 없음). 아군·상대 행을 돌려주고, 패널을 못 찾으면 예외."""
+    cv2, np = _cv2_np()
+    image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ScoreboardAnalysisError("이미지를 읽을 수 없습니다.")
+    templates = _load_hero_icon_templates(cv2, np)
+    layout = _compute_team_layout_with_coarse_crop(cv2, np, image)
+    rows: List[Dict[str, Any]] = []
+    for team in ("ally", "enemy"):
+        entries, detected = _build_team_rows(
+            cv2, np, image, layout[team]["row_boxes"], templates, team=team, team_box=layout[team]["team_box"],
+            role_codes=layout[team]["role_codes"], open_roles=layout[team].get("open_roles", False),
+        )[:2]
+        if not detected:
+            raise ScoreboardAnalysisError("점수판 팀 패널을 찾지 못했습니다.")
+        rows.extend(entries)
+    return rows
+
 
 def analyze_scoreboard_image(
     image_bytes: bytes, mime_type: str = "image/png", turn_id: Optional[str] = None,

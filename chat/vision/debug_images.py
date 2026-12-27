@@ -48,6 +48,14 @@ def delete_scoreboard_debug_dirs(turn_ids):
     return failed_turn_ids
 
 
+def original_image_file(turn_id):
+    """저장해 둔 원본 스탯창 경로. 없으면 None."""
+    if not turn_id or not SCOREBOARD_DEBUG_TURN_ID_RE.fullmatch(turn_id):
+        return None
+    path = os.path.join(scoreboard_debug_root(), turn_id, "original.png")
+    return path if os.path.isfile(path) else None
+
+
 def list_debug_turn_ids():
     """디스크에 남아 있는 디버그 폴더의 turn_id 목록."""
     debug_root = scoreboard_debug_root()
