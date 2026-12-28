@@ -17,6 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 
+from chat.admin_pages import admin_page
 from config import views
 
 urlpatterns = [
@@ -25,7 +26,7 @@ urlpatterns = [
     path("manifest.json", views.pwa_file, {"name": "manifest.json"}),
     path("sw.js", views.pwa_file, {"name": "sw.js"}),
     path("pwa/<str:name>", views.pwa_file),
+    path("admin/page/<slug:slug>/", admin.site.admin_view(admin_page), name="admin_page"),
     path("admin/", admin.site.urls),
     path("chat/", include("chat.urls")),
-    path("game/", include("game.urls")),
 ]
