@@ -126,7 +126,6 @@
     if (result === "win" || result === "loss" || result === "draw") record.result = result;
     list.unshift(record);
     store(list);
-    if (window.OwEvents) window.OwEvents.scoreboard(match);
     return record;
   }
 

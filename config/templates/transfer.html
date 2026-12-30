@@ -10,6 +10,10 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif; }
     .wrap { max-width: 480px; margin: 0 auto; padding: 20px 16px 40px; }
+    @media (min-width: 768px) {
+      .wrap { max-width: 960px; }
+    }
+    #make { margin-bottom: 12px; }
     a.back { color: var(--muted); text-decoration: none; font-size: 14px; }
     h1 { font-size: 22px; margin: 10px 0 6px; }
     p { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 4px 0 10px; }
@@ -46,7 +50,7 @@
 </div>
 <script>
   // 이 서비스가 쓰는 localStorage 이름 앞부분만 옮긴다(앱 코드는 서로 참조하지 않는다).
-  var PREFIXES = ["owcoach.", "game.", "ow."];
+  var PREFIXES = ["owcoach.", "ow."];
   var TAG = "OWTRANSFER1:";
   var $ = function (id) { return document.getElementById(id); };
   function mine(k) { return PREFIXES.some(function (p) { return k.indexOf(p) === 0; }); }
@@ -111,7 +115,7 @@
     try {
       Object.keys(data).forEach(function (k) { if (mine(k) && typeof data[k] === "string") { localStorage.setItem(k, data[k]); n++; } });
     } catch (e) { $("in-msg").textContent = "저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요."; return; }
-    $("in-msg").textContent = "기록 " + n + "개를 가져왔어요. 챗봇·게임을 새로고침하면 보여요.";
+    $("in-msg").textContent = "기록 " + n + "개를 가져왔어요. 챗봇을 새로고침하면 보여요.";
   };
 </script>
 </body>

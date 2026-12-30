@@ -1,4 +1,4 @@
-// PC·폰 기록 연결: 6자리 코드로 기기를 묶고 내 기록·이벤트 횟수·저장한 대화를 서버를 거쳐 합친다.
+// PC·폰 기록 연결: 6자리 코드로 기기를 묶고 내 기록·저장한 대화를 서버를 거쳐 합친다.
 (function () {
   "use strict";
 
@@ -44,14 +44,10 @@
     if (running) return running;
     running = (async () => {
       try {
-        // 이 기기 몫이 아직 없으면 합계로 덮어쓰기 전에 지금 값을 이 기기 몫으로 남긴다(처음 연결한 기기의 기존 횟수).
-        if (get("owcoach.events.self.v1", null) == null) put("owcoach.events.self.v1", get("owcoach.events.v1", { days: {}, chat: 0, chat1103: 0, chat1104: 0, chat11: 0, shots11: [], shots1104: [], cards: 0, cardWins: 0, cardPerfect: 0, shots: [] }));
-        const self = get("owcoach.events.self.v1", { days: {}, chat: 0, chat1103: 0, chat1104: 0, chat11: 0, shots11: [], shots1104: [], cards: 0, cardWins: 0, cardPerfect: 0, shots: [] });
         const data = await post("/chat/api/sync/", {
           records: get(RECORDS_KEY, []),
           saved_chats: get(SAVED_KEY, []),
           saved_chats_ts: Number(get(SAVED_TS_KEY, 0)) || 0,
-          events_self: self,
         });
         if (!data.linked) {
           setState({ linked: false, devices: [] });
@@ -62,7 +58,6 @@
           put(SAVED_KEY, data.saved_chats || []);
           put(SAVED_TS_KEY, String(data.saved_chats_ts));
         }
-        if (data.events_total) put("owcoach.events.v1", data.events_total);
         setState({ linked: true, devices: data.devices || [], at: Date.now() });
         return data;
       } catch (e) {
@@ -90,7 +85,7 @@
   // ---------- 연결 화면 ----------
   const CSS = `
   .sy-back { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(15, 20, 35, 0.55); }
-  .sy-card { width: min(380px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; padding: 20px 18px; border-radius: 20px; background: var(--surface, #fff); color: var(--text, #1f2433); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); font-size: 14px; line-height: 1.55; word-break: keep-all; }
+  .sy-card { width: min(380px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; padding: 20px 18px; border-radius: 20px; background: #fff; --text: #1f2433; --muted: #6b7285; --line: #e8eaf2; color: #1f2433; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); font-size: 14px; line-height: 1.55; word-break: keep-all; }
   .sy-card h2 { margin: 0 0 6px; font-size: 18px; }
   .sy-card p { margin: 0 0 12px; color: var(--muted, #6b7285); }
   .sy-code { margin: 6px 0 4px; font-size: 38px; font-weight: 800; letter-spacing: 0.18em; text-align: center; font-variant-numeric: tabular-nums; }
@@ -139,7 +134,7 @@
       const devs = s.devices.map((d) => `<span>${d.label}${d.me ? " (이 기기)" : ""}</span>`).join("");
       card.innerHTML =
         `<h2>기기 ${s.devices.length}대가 연결돼 있어요</h2>` +
-        `<p>내 기록과 이벤트 횟수를 함께 써요.</p><div class="sy-dev">${devs}</div>` +
+        `<p>내 기록과 저장한 대화를 함께 써요.</p><div class="sy-dev">${devs}</div>` +
         '<button class="sy-btn gray full" data-sy="code">다른 기기 더 연결하기</button>' +
         '<button class="sy-btn gray full" data-sy="unlink">이 기기 연결 끊기</button>' +
         '<button class="sy-btn red full" data-sy="wipe">모든 기기 연결 끊고 기록 지우기</button>' +
@@ -180,7 +175,6 @@
           if (act === "wipe" && !confirm("모든 기기의 연결을 끊고 연결에 저장된 기록을 지울까요? 각 기기에 있는 기록은 그대로 남아요.")) return;
           await post("/chat/api/sync/unlink/", { wipe: act === "wipe" });
           setState({ linked: false, devices: [] });
-          if (window.OwEvents) window.OwEvents.setTotal(null);
           render(back);
         }
       } catch (e) {

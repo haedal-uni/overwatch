@@ -1,7 +1,6 @@
-"""PC·폰 기록 동기화: 6자리 코드로 기기를 묶고 내 기록·이벤트 횟수·저장한 대화를 합친다(숫자 기록만, 3개월 미사용은 삭제)."""
+"""PC·폰 기록 동기화: 6자리 코드로 기기를 묶고 내 기록·저장한 대화를 합친다(숫자 기록만, 3개월 미사용은 삭제)."""
 
 import json
-import re
 import secrets
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
@@ -18,29 +17,6 @@ MAX_RECORDS = 100
 MAX_RECORD_BYTES = 8_000
 MAX_SAVED_CHATS = 2
 MAX_SAVED_CHATS_BYTES = 300_000
-MAX_SHOTS = 300
-# 기기마다 더해서 합치는 이벤트 횟수(스탯창은 같은 판을 한 번만 세려고 따로 합친다).
-EVENT_COUNTS = ("chat", "chat1103", "chat1104", "chat11", "cards", "cardWins", "cardPerfect")
-# 연속 질문 이벤트용 날짜별 질문 수("2026-11-4" 같은 키)를 남기는 날 수.
-MAX_DAYS = 20
-_DAY_KEY = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}$")
-
-
-def _day_sort(key: str):
-    return tuple(int(x) for x in key.split("-"))
-
-
-def _clean_days(raw: Any) -> Dict[str, int]:
-    days: Dict[str, int] = {}
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if isinstance(k, str) and _DAY_KEY.match(k):
-                try:
-                    days[k] = max(0, min(int(v or 0), 10_000))
-                except (TypeError, ValueError):
-                    pass
-    keep = sorted(days, key=_day_sort, reverse=True)[:MAX_DAYS]
-    return {k: days[k] for k in keep}
 # 코드 입력 실패는 기기마다 10분에 10번까지(6자리 숫자를 맞혀 보는 것을 막는다).
 MAX_LINK_FAILS = 10
 
@@ -147,21 +123,6 @@ def merge_records(a: Any, b: Any) -> List[Dict[str, Any]]:
     return merged[:MAX_RECORDS]
 
 
-def _clean_events(ev: Any) -> Dict[str, Any]:
-    ev = ev if isinstance(ev, dict) else {}
-
-    def count(v):
-        try:
-            return max(0, min(int(v or 0), 100_000))
-        except (TypeError, ValueError):
-            return 0
-
-    shots = [str(s)[:40] for s in ev.get("shots") or [] if s][-MAX_SHOTS:]
-    shots1104 = [str(s)[:40] for s in ev.get("shots1104") or [] if s][-MAX_SHOTS:]
-    shots11 = [str(s)[:40] for s in ev.get("shots11") or [] if s][-MAX_SHOTS:]
-    return {**{k: count(ev.get(k)) for k in EVENT_COUNTS}, "shots": shots, "shots1104": shots1104, "shots11": shots11, "days": _clean_days(ev.get("days"))}
-
-
 def sync(device_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """이 기기의 기록을 묶음에 합치고, 묶음 전체 값을 돌려준다. 연결되지 않은 기기면 linked=False."""
     # 정리 명령을 돌리지 않아도 오래된 묶음이 남지 않게 하루 한 번 정리한다.
@@ -185,39 +146,13 @@ def sync(device_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
             group.saved_chats, group.saved_chats_ts = saved, saved_ts
     group.save()
 
-    device.events = _clean_events(payload.get("events_self"))
-    device.save(update_fields=["events", "last_seen"])
+    device.save(update_fields=["last_seen"])
 
     devices = list(group.devices.all())
-    shots: List[str] = []
-    for d in devices:
-        for s in (d.events or {}).get("shots") or []:
-            if s not in shots:
-                shots.append(s)
-    total = {k: sum((d.events or {}).get(k, 0) for d in devices) for k in EVENT_COUNTS}
-    total["shots"] = shots[-MAX_SHOTS:]
-    shots1104: List[str] = []
-    for d in devices:
-        for s in (d.events or {}).get("shots1104") or []:
-            if s not in shots1104:
-                shots1104.append(s)
-    total["shots1104"] = shots1104[-MAX_SHOTS:]
-    shots11: List[str] = []
-    for d in devices:
-        for s in (d.events or {}).get("shots11") or []:
-            if s not in shots11:
-                shots11.append(s)
-    total["shots11"] = shots11[-MAX_SHOTS:]
-    days: Dict[str, int] = {}
-    for d in devices:
-        for k, v in _clean_days((d.events or {}).get("days")).items():
-            days[k] = days.get(k, 0) + v
-    total["days"] = _clean_days(days)
     return {
         "linked": True,
         "devices": [{"label": d.label or "기기", "me": d.device_id == device_id} for d in devices],
         "records": group.records,
         "saved_chats": group.saved_chats,
         "saved_chats_ts": group.saved_chats_ts,
-        "events_total": total,
     }
