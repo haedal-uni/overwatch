@@ -1519,12 +1519,11 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
             role_basis_note = (
                 f"{excluded_label}는 이미 명시되어 {candidate_label} 기준으로 추천드립니다."
             )
-        # 역할 버튼은 후보가 2개 이상일 때만, 후보 역할만 보여준다.
-        if len(ordered_candidates) >= 2:
-            answer_choice_buttons.extend(
-                {"label": ROLE_LABELS[role], "value": role, "type": "role_filter"}
-                for role in ordered_candidates
-            )
+        # 말한 아군에 사용자 본인이 섞여 있을 수 있어, 후보에서 빠진 역할도 뒤에 붙인다.
+        answer_choice_buttons.extend(
+            {"label": ROLE_LABELS[role], "value": role, "type": "role_filter"}
+            for role in ordered_candidates + [r for r in ROLE_HEROES if r not in candidate_set]
+        )
     elif ally_comp_stale and not explicit_role_filter and not current_hero_role and not role_neutral_question:
         role_basis_note = "이전에 말씀하신 아군 조합 기준으로 답변드립니다."
 
