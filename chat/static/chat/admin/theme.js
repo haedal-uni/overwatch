@@ -54,7 +54,7 @@
     });
   }
 
-  // 게임 의견: 반영한 줄은 흐리게 초록, 아직 안 한 줄은 주황 띠로 구분한다.
+  // 의견·불만족 목록: 반영한 줄은 흐리게 초록, 아직 안 한 줄은 주황 띠로 구분한다.
   function feedbackRows() {
     const table = document.getElementById("result_list");
     if (!table) return;
@@ -67,7 +67,16 @@
     });
   }
 
+  // 위쪽 메뉴 묶음: 하나를 열면 다른 것은 닫고, 바깥을 누르거나 Esc로 닫는다.
+  function navDropdowns() {
+    const all = Array.from(document.querySelectorAll(".ad-dd"));
+    all.forEach((d) => d.addEventListener("toggle", () => { if (d.open) all.forEach((o) => { if (o !== d) o.open = false; }); }));
+    document.addEventListener("click", (e) => { if (!e.target.closest(".ad-dd")) all.forEach((d) => { d.open = false; }); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") all.forEach((d) => { d.open = false; }); });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    navDropdowns();
     clickableRows();
     feedbackRows();
     labelCells();

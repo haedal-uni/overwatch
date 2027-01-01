@@ -63,6 +63,8 @@ from chat.domain.intent_rules import (
     is_hero_enumeration_request,
     is_hero_list_followup,
     is_previous_answer_followup,
+    is_short_context_followup,
+    _bare_ally_list_before_self,
     is_hero_only_followup,
     is_pick_request,
     is_target_priority_question,
@@ -286,7 +288,8 @@ def llm_parse_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
   "target_enemy": "카운터하거나 상대해야 할 적 영웅 이름 또는 null",
   "enemy_team": ["적팀 영웅1", "적팀 영웅2"],
   "ally_team": ["우리팀(아군) 영웅1", "우리팀(아군) 영웅2"],
-  "skill_tag": "아래 스킬 태그 중 하나 또는 null"
+  "skill_tag": "아래 스킬 태그 중 하나 또는 null",
+  "map_feature": "맵 이름 없이 맵의 특징(좁은 곳, 넓은 곳, 고지대 등)만 말하고 조합이나 영웅을 묻는 질문이면 true, 아니면 false"
 }}
 
 스킬 태그(원본 문서가 스킬마다 붙인 성질):
@@ -415,7 +418,12 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
     태그 하나를 위 목록에서 그대로 골라 채운다(예: "본인에게도 피해를 받는 영웅은?" → "자가 피해",
     "날 수 있는 영웅 뭐 있어?" → "비행"). 태그 이름이 질문의 성질과 같은 뜻일 때만 고르고, 비슷하거나
     일부만 겹치는 태그로 대신하지 마라(예: 넉백을 물었는데 "위치 변경"이나 "충격파"를 고르지 마라).
+    태그는 그 스킬이 가진 성질이다. "정화 가능"은 그 스킬의 효과(징표·둔화 등)가 정화로 제거될 수 있다는 뜻이지
+    그 스킬이 정화를 한다는 뜻이 아니다. "누가 징표를 정화할 수 있어?"처럼 효과를 없애는 쪽을 묻는 질문에는
+    "정화 가능"을 고르지 마라(null).
     맞는 태그가 없거나 그런 질문이 아니면 null로 둬라.
+20. map_feature는 사용자가 맵 이름을 말하지 않고 맵의 지형 특징(좁은 골목, 넓게 이동하는 맵, 고지대가 많은
+    맵 등)만 말하며 그에 맞는 조합이나 영웅을 물을 때만 true다. 맵 이름이 있거나 맵 특징이 아닌 질문이면 false다.
 17. 아군·우리 표지 없이 "X가 들어왔을 때", "X가 들어오면", "X가 진입하면", "X가 뛰어들면", "X가 덮치면"처럼
     우리 쪽으로 파고드는 행동의 주체로 나온 영웅은 상대다 — target_enemy/enemy_team에 넣고 ally_team에는 넣지 마라.
     "이전 아군 조합"에 있더라도 이번 메시지가 "적", "적군", "상대"로 부르거나 이렇게 들어오는 영웅으로 말하면
@@ -425,6 +433,10 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
 19. "X 잘하려면?", "X 궁 언제 써?", "X 포지션은?"처럼 영웅 이름과 그 영웅의 플레이·스킬만 묻고 "나는 X", "내가 X",
     "X로 하는데", "내 X"처럼 자기를 가리키는 말이 없으면 current_hero는 null이다(그 영웅은 질문의 주제다).
     "A B C D인데 난 뭘 해?"처럼 아군을 나열한 문장의 이름도 current_hero가 아니다.
+21. 자기 영웅을 밝히는 문장("X로 수비하는데", "X로 하는데")에서 다른 영웅 Y를 "짜증나", "힘들어", "너무 잘해",
+    "못 잡겠어", "자꾸 죽어"처럼 어려움·불만과 함께 말하면 Y는 상대다 — target_enemy/enemy_team에 넣고
+    ally_team에는 넣지 마라. 다만 "우리 팀", "아군", "팀원"이 붙었거나 그 영웅이 아군 자리의 일(힐, 탱킹)을
+    못 한다는 불만이면 15번처럼 아군이다.
 
 예시:
 - "메르시가 힐을 안할건데 뭘로 힐을 많이 해야할까" → intent: performance_improve,
@@ -437,6 +449,10 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
   current_hero: null, ally_team: ["아나", "바티스트"], target_enemy: null, enemy_team: [].
 - "윈스턴이 들어왔을 때 독트린이면 활기 드론 아군 누구에게 줘?" → intent: performance_improve,
   current_hero: "독트린", ally_team: [], target_enemy: "윈스턴", enemy_team: ["윈스턴"].
+- "윈스턴으로 수비하는데 둠피가 짜증나 어떻게 할까 뭐로 바꿔?" → intent: swap,
+  current_hero: "윈스턴", ally_team: [], target_enemy: "둠피스트", enemy_team: ["둠피스트"].
+- "상대 딜러가 강해서 탱커 먼저 잡으려는데 상대는 윈스턴이야" → current_hero: null,
+  target_enemy: "윈스턴", enemy_team: ["윈스턴"].
 """
 
         raw = call_llm_text(llm, prompt)
@@ -539,10 +555,17 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
                 normalized_enemy in [normalize_hero_name(h) for h in HEROES]
                 and hero_mentioned_in_text(normalized_enemy, message)
             ):
-                result["llm_target_enemy"] = normalized_enemy
+                # 상대를 나열만 하고 누구를 짚지 않았으면 대상이 없다(LLM이 나열의 첫 영웅을 target으로 줄 때가 있다).
+                if len(extract_enemy_team(message)) >= 2 and not _TARGET_SINGLED_OUT_RE.search(message):
+                    logger.info("[LLM_PARSE_CONTEXT] 상대 나열에서 target_enemy='%s'를 짚지 않아 무시함: %s", normalized_enemy, message)
+                else:
+                    result["llm_target_enemy"] = normalized_enemy
 
-            elif normalized_enemy in {normalize_hero_name(h) for h in (context.get("enemy_team") or [])}:
-                # 이름 대신 스킬로 가리킨 이번 판 상대(LLM이 알아봤다).
+            elif (
+                normalized_enemy in {normalize_hero_name(h) for h in (context.get("enemy_team") or [])}
+                and not is_pure_role_correction(message)
+            ):
+                # 이름 대신 스킬로 가리킨 이번 판 상대(LLM이 알아봤다). 역할 정정만 담은 문장은 가리키는 말이 없다.
                 result["llm_target_enemy"] = normalized_enemy
 
             elif normalized_enemy:
@@ -552,13 +575,16 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
                 )
 
         enemy_team = parsed.get("enemy_team", [])
+        # "상대팀 힐러 2명"처럼 이름 없이 이번 판 상대를 가리키는 말이면 세션 상대 조합을 LLM이 이어 준 것이다.
+        carried_enemies = {normalize_hero_name(h) for h in (context.get("enemy_team") or [])}
+        carry_enemy_ok = bool(re.search(r"상대\s*팀?", message)) and not extract_enemy_team(message)
         if isinstance(enemy_team, list) and enemy_team:
             verified_team = []
             for h in enemy_team:
                 n = normalize_hero_name(h)
                 if (
                     n in [normalize_hero_name(x) for x in HEROES]
-                    and hero_mentioned_in_text(n, message)
+                    and (hero_mentioned_in_text(n, message) or (n in carried_enemies and carry_enemy_ok))
                     and n not in ally_excluded
                 ):
                     verified_team.append(n)
@@ -569,9 +595,16 @@ X를 유지한 상태에서 상대 조합을 이기는 운영법을 원하는 �
         skill_tag = parsed.get("skill_tag")
         if (
             isinstance(skill_tag, str) and skill_tag.strip() in skill_tags
-            and (is_pick_request(message) or not find_all_heroes(message))
+            # 스킬 이름만 나온 말("튕겨내기 빠진 뒤 들어가?")을 목록 질문으로 받지 않는다.
+            and (is_pick_request(message) or (
+                not find_all_heroes(message) and re.search(r"영웅|캐릭|누가|누구|있어|있나|뭐뭐", message)
+            ))
         ):
             result["llm_skill_tag"] = skill_tag.strip()
+
+        # 맵 이름 없이 맵 특징만 말한 질문(맵 이름이 있으면 그 맵 설명이 검색으로 잡힌다).
+        if parsed.get("map_feature") is True and not find_map(message):
+            result["llm_map_feature"] = True
 
         logger.info("[LLM_PARSE_CONTEXT] %s", result)
         return result
@@ -594,6 +627,10 @@ CLEARED_CONTEXT_VALUES = {"enemy_team": [], "ally_team": [], "has_stats": False}
 
 # 이만큼 지나면 새 판으로 보고 coach_context를 통째로 비운다.
 SESSION_TIMEOUT_SECONDS = 10 * 60
+# 상대 나열 중 누구를 짚었다고 볼 수 있는 표현(target 후보를 살린다).
+_TARGET_SINGLED_OUT_RE = re.compile(r"때문에|카운터|견제|잡|막|처리|노려|노리|먼저|부터|제일|가장|위주|특히")
+# 짧은 이어 묻기가 의도를 물려받을 수 있는 앞 질문 의도(카운터·조합 카드 질문은 이어 묻기를 카드로 답하면 안 된다).
+_FOLLOWUP_INHERIT_INTENTS = ("swap", "stay", "situation", "performance_improve", "map_strategy")
 
 
 def is_session_timed_out(context: Dict[str, Any], now_ts: Optional[float] = None) -> bool:
@@ -767,6 +804,18 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
         effective_message = f"{base_question}\n이어서 묻는 말: {message}"
         logger.info("[ANSWER FOLLOWUP] 앞 답변의 표현을 묻는 후속 질문: %s", message)
 
+    # 내 영웅이 있어도 다른 영웅의 스킬을 묻던 중 이름 없이 이어 묻으면 그 영웅을 이어받는다(내 영웅은 그대로).
+    topic_hero_carried = None
+    previous_topic_hero = normalize_hero_name(context.get("topic_hero")) if context.get("topic_hero") else None
+    if (
+        previous_topic_hero and effective_message == message and not session_timed_out
+        and context.get("current_hero") and is_ellipsis_followup(message)
+        and not re.search(r"내가|내\s|나는|나도|제가|저는", message)
+    ):
+        topic_hero_carried = previous_topic_hero
+        effective_message = f"{previous_topic_hero} {message}"
+        logger.info("[TOPIC HERO CARRIED] 이름 없는 후속 질문에 직전 주제 영웅 '%s'을 붙임", previous_topic_hero)
+
     llm_intent       = state.get("llm_intent")
     llm_current_hero = state.get("llm_current_hero")
     llm_hero_role    = state.get("llm_current_hero_role")
@@ -776,8 +825,23 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
     swap_guard_triggered = state.get("swap_guard_triggered", False)
 
     intent       = llm_intent or infer_intent_by_rule(effective_message, context)
+    # map_strategy는 맵 이름이나 맵 관련 말이 있어야 한다. 없으면 규칙 의도를 쓴다.
+    if intent == "map_strategy" and not find_map(effective_message) and not re.search(r"맵|공격|수비|거점|점령|호위|혼합", effective_message):
+        rule_intent = infer_intent_by_rule(effective_message, context)
+        if rule_intent not in ("general", "map_strategy"):
+            logger.info("[MAP INTENT WITHOUT MAP] LLM map_strategy → 규칙 %s: %s", rule_intent, effective_message)
+            intent = rule_intent
+    # general은 어디에도 안 맞을 때의 잔여 분류라, 규칙이 문장 구조로 더 구체적인 의도를 잡으면 그쪽을 쓴다.
+    if intent == "general":
+        rule_intent = infer_intent_by_rule(effective_message, context)
+        if rule_intent != "general":
+            logger.info("[GENERAL OVERRIDDEN] LLM general → 규칙 %s: %s", rule_intent, effective_message)
+            intent = rule_intent
     if pick_candidate_heroes:
         intent = "composition"
+    # 정정·역할 되묻기 답은 직전 질문을 다시 답하므로 의도도 그 질문을 따른다(LLM은 정정 문장만 본다).
+    if (resumed_previous_question or role_filter_reply_consumed) and context.get("last_intent"):
+        intent = context["last_intent"]
     # LLM은 덧붙인 영웅들을 아군 조합으로 읽기 쉽다. 앞 질문의 의도를 따른다.
     if hero_list_followup or answer_followup:
         intent = context.get("last_intent") or "general"
@@ -791,6 +855,16 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
             )
             llm_target_enemy = None
             llm_enemy_team = None
+    # 앞 질문에 기대는 짧은 이어 묻기는 LLM이 그 문장만 보고 general·situation으로 분류하므로 앞 질문의 의도를 따른다.
+    if (
+        effective_message == message and not session_timed_out
+        and context.get("last_effective_message")
+        and context.get("last_intent") in _FOLLOWUP_INHERIT_INTENTS
+        and intent in ("general", "situation")
+        and is_short_context_followup(message)
+    ):
+        logger.info("[SHORT FOLLOWUP] 짧은 이어 묻기 '%s' — 의도 %s → 앞 질문의 %s", message, intent, context["last_intent"])
+        intent = context["last_intent"]
     # 되묻기 답만 보면 의도가 흐려지므로 원래 질문의 의도를 따른다.
     if hero_context_reply_consumed and context.get("pending_question_intent"):
         intent = context["pending_question_intent"]
@@ -1032,7 +1106,17 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
     # 검증된 LLM 결과에 규칙 기반 추출을 합쳐 확정한다.
     mentioned_heroes_in_message = set(find_all_heroes(effective_message))
     rule_based_enemy_team = extract_enemy_team(effective_message)
-
+    # 맨 앞 영웅 나열 뒤 "인데 난 …"은 그 나열 전체가 우리 팀이다. LLM이 일부만 아군으로 주고 나머지를 상대로 쪼갠 것을 바로잡는다.
+    bare_allies = _bare_ally_list_before_self(effective_message)
+    if bare_allies:
+        llm_enemy_team = [h for h in (llm_enemy_team or []) if h not in bare_allies] or None
+        if llm_target_enemy in bare_allies:
+            llm_target_enemy = None
+    # "상대 파라를 …"처럼 상대 표지를 붙여 한 명만 말한 것도 상대 조합이다(LLM이 target만 채우고 조합은 비울 때가 있다).
+    if not rule_based_enemy_team and not llm_enemy_team:
+        single_enemy = find_enemy_mentioned_hero(effective_message)
+        if single_enemy and single_enemy != current_hero:
+            rule_based_enemy_team = [single_enemy]
     enemy_team = (
         llm_enemy_team
         or rule_based_enemy_team
@@ -1041,6 +1125,8 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
 
     # 조합 제시 판정은 this_turn만, 역할 추론/답변 표시는 세션 값까지 쓴다.
     llm_ally_team = state.get("llm_ally_team")
+    if bare_allies:
+        llm_ally_team = list(bare_allies)
     # 우선순위: 명시적 나열 → 시너지 질문 → 비교 질문 → 동료 불만 표현.
     effective_message_complaint_hero = find_ally_complaint_hero(effective_message)
     rule_based_ally_team = (
@@ -1214,6 +1300,7 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
         and (
             answer_followup
             or bool(state.get("llm_skill_tag"))
+            or bool(state.get("llm_map_feature"))
             or is_hero_enumeration_request(effective_message)
             or (intent == "general" and is_explanation_question(effective_message))
         )
@@ -1373,6 +1460,8 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
         target_enemy
         and enemy_named_this_turn
         and target_enemy != previous_target_enemy_for_role
+        # 이번 판 상대 조합에 이미 있던 영웅은 새 상대가 아니다(스킬로 가리킨 기존 상대 등).
+        and target_enemy not in {normalize_hero_name(h) for h in (context.get("enemy_team") or [])}
         and current_hero
         and not current_hero_explicit_this_turn
         and not explicit_role_filter
@@ -1430,12 +1519,11 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
             role_basis_note = (
                 f"{excluded_label}는 이미 명시되어 {candidate_label} 기준으로 추천드립니다."
             )
-        # 역할 버튼은 후보가 2개 이상일 때만, 후보 역할만 보여준다.
-        if len(ordered_candidates) >= 2:
-            answer_choice_buttons.extend(
-                {"label": ROLE_LABELS[role], "value": role, "type": "role_filter"}
-                for role in ordered_candidates
-            )
+        # 말한 아군에 사용자 본인이 섞여 있을 수 있어, 후보에서 빠진 역할도 뒤에 붙인다.
+        answer_choice_buttons.extend(
+            {"label": ROLE_LABELS[role], "value": role, "type": "role_filter"}
+            for role in ordered_candidates + [r for r in ROLE_HEROES if r not in candidate_set]
+        )
     elif ally_comp_stale and not explicit_role_filter and not current_hero_role and not role_neutral_question:
         role_basis_note = "이전에 말씀하신 아군 조합 기준으로 답변드립니다."
 
@@ -1458,6 +1546,10 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
             previous_target_enemy
             and normalize_hero_name(previous_target_enemy) not in ally_set - enemy_set
             and normalize_hero_name(previous_target_enemy) != current_hero
+            # 이번 메시지가 새 상대 조합을 말했으면 그 조합에 없는 옛 target은 이어받지 않는다.
+            and (not (llm_enemy_team or rule_based_enemy_team)
+                 or normalize_hero_name(previous_target_enemy) in {
+                     normalize_hero_name(h) for h in (llm_enemy_team or rule_based_enemy_team or [])})
         ):
             target_enemy = previous_target_enemy
             if intent in ["counter", "stay"]:
@@ -1482,9 +1574,9 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
                 h for h in find_heroes_by_skill_name(effective_message) if h not in ally_team_this_turn
             ]
             skill_name_focus = bool(focus_heroes)
-        # 영웅을 골라 달라거나 스킬 성질로 영웅을 찾는 질문은 앞 영웅을 생략한 후속 질문이 아니다.
+        # 영웅을 골라 달라거나 스킬 성질로 영웅을 찾는 질문, 맵 특징만 말한 질문은 앞 영웅을 생략한 후속 질문이 아니다.
         if (
-            not focus_heroes and not records_question and not state.get("llm_skill_tag") and not is_pick_request(effective_message)
+            not focus_heroes and not records_question and not state.get("llm_skill_tag") and not state.get("llm_map_feature") and not is_pick_request(effective_message)
             and is_ellipsis_followup(effective_message)
         ):
             if len(previous_focus_heroes) == 1:
@@ -1542,6 +1634,20 @@ def merge_context_node(state: ChatbotGraphState) -> ChatbotGraphState:
     elif normalize_hero_name(context.get("target_enemy")) in ally_set - enemy_set:
         # 아군으로 밝혀진 옛 상대는 세션에서도 지운다.
         context_patch["target_enemy"] = None
+    # 내 영웅이 있는 채로 다른 영웅 한 명의 스킬을 물으면 다음 이름 없는 후속 질문이 이어받는다.
+    named_topic_heroes = [
+        h for h in find_all_heroes(message)
+        if h != current_hero and h != target_enemy and h not in enemy_team and h not in ally_team_this_turn
+    ]
+    if topic_hero_carried:
+        context_patch["topic_hero"] = topic_hero_carried
+    elif (
+        (current_hero or context.get("current_hero")) and len(named_topic_heroes) == 1
+        and not enemy_named_this_turn and not re.search(r"상대|적\s|적군", message)
+    ):
+        context_patch["topic_hero"] = named_topic_heroes[0]
+    else:
+        context_patch["topic_hero"] = None
     if current_hero:
         context_patch["current_hero"] = current_hero
         context_patch["current_hero_ts"] = now_ts

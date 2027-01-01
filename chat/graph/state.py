@@ -56,6 +56,7 @@ class ChatbotGraphState(TypedDict, total=False):
     matchup_subject_is_enemy: bool
     matchup_card: Optional[Dict[str, Any]]
     recommend_card_mode: Optional[str]
+    compound_swap_target: Optional[str]
     recommend_card: Optional[Dict[str, Any]]
     is_perk_question: bool
     # 우선 타겟 질문인지와, 문서 판정으로 정렬한 상대 목록.
@@ -95,6 +96,7 @@ class ChatbotGraphState(TypedDict, total=False):
     role_neutral_question: bool
     # 질문이 묻는 스킬 성질(원본 문서의 스킬 태그, 문맥 파악 LLM이 고른다).
     llm_skill_tag: Optional[str]
+    llm_map_feature: Optional[bool]
     focus_heroes: List[str]
     focus_hero_pick: Optional[str]
     needs_focus_hero_clarify: bool

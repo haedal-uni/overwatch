@@ -21,10 +21,11 @@ from chat.graph.pipeline import (
 from chat.domain.answer_format import ANSWER_STYLES
 from chat.domain.heroes import resolve_hero_name
 from chat.domain.records_summary import clean_records_summary
-from chat.models import BatchJob, ChatLog, ChatOpinion
+from chat.models import BatchJob, ChatLog, ChatOpinion, PatchPollVote
 from chat.rag.death_tips import get_death_tip
 from chat.rag.hero_guides import get_hero_guide
 from chat.rag.matchup_tables import get_hero_matchup, get_matchup_roster
+from chat.rag.wait_hints import build_wait_hints
 from chat.vision.scoreboard import analyze_scoreboard_image, ScoreboardAnalysisError
 
 logger = logging.getLogger(__name__)
@@ -121,12 +122,11 @@ _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 def request_devices(request):
-    """요청 헤더의 챗봇 기기 ID·게임 기기 ID(형식이 맞을 때만)를 save_chat_log 인자로 돌려준다."""
+    """요청 헤더의 챗봇 기기 ID(형식이 맞을 때만)를 save_chat_log 인자로 돌려준다."""
     out = {}
-    for key, header in (("device_id", "X-Device-Id"), ("game_device_id", "X-Game-Device")):
-        value = (request.headers.get(header) or "").strip()
-        if _DEVICE_ID_RE.match(value):
-            out[key] = value
+    value = (request.headers.get("X-Device-Id") or "").strip()
+    if _DEVICE_ID_RE.match(value):
+        out["device_id"] = value
     return out
 
 
@@ -162,7 +162,6 @@ def save_chat_log(
     target_enemy=None,
     metadata=None,
     device_id="",
-    game_device_id="",
 ):
     """USER / AI / ERROR 메시지를 ChatLog에 저장한다."""
     ChatLog.objects.create(
@@ -175,7 +174,6 @@ def save_chat_log(
         target_enemy=target_enemy,
         metadata=metadata or {},
         device_id=device_id,
-        game_device_id=game_device_id,
     )
 
 
@@ -276,6 +274,9 @@ def chat_api(request):
                 main_heroes=main_heroes,
                 records_summary=records_summary,
             )
+
+        # 단계별 기록은 관리자 로그에만 남기고 사용자 응답에는 넣지 않는다.
+        trace = result.pop("trace", None)
 
         context_patch = result.get("context_patch", {})
         conversation_context.update(context_patch)
@@ -388,6 +389,7 @@ def chat_api(request):
                     "matchup_card": result.get("matchup_card"),
                     "recommend_card": result.get("recommend_card"),
                     "elapsed_ms": round((time.monotonic() - started) * 1000),
+                    **({"trace": trace} if trace else {}),
                     **({"source": "canned_response"} if is_canned else {}),
                     **({"scoreboard_turn_id": scoreboard_turn_id} if scoreboard_turn_id else {}),
                 },
@@ -430,6 +432,12 @@ def chat_matchups(request):
         "hero": {k: v for k, v in data.items() if k != "even"},
         "guide": get_hero_guide(data["hero"]),
     })
+
+
+@require_http_methods(["GET"])
+def chat_wait_hints(request):
+    """답변 대기 중 카드의 자료. 화면을 열 때 한 번 받는다."""
+    return JsonResponse(build_wait_hints())
 
 
 @require_http_methods(["GET", "POST"])
@@ -504,15 +512,11 @@ def chat_feedback(request):
                 status=400,
             )
 
-        # 같은 주소의 게임 기기 ID(있으면). 좋은 의견에 관리자가 게임 선물을 보낼 때 쓴다.
-        device = str(data.get("device") or "").strip()[:64]
         logs = list(ChatLog.objects.filter(turn_id=turn_id, role="AI"))
         for log in logs:
             log.is_unsatisfied = True
             log.feedback_reason = reason
-            if device:
-                log.metadata = {**(log.metadata or {}), "feedback_device": device}
-            log.save(update_fields=["is_unsatisfied", "feedback_reason", "metadata"])
+            log.save(update_fields=["is_unsatisfied", "feedback_reason"])
         updated = len(logs)
 
         if not updated:
@@ -616,7 +620,7 @@ def chat_scoreboard_ocr(request):
 
         match = result.get("match")
         if match:
-            key = record_match(match)
+            key = record_match(match, turn_id)
             if key:
                 match["stat_key"] = key
         return JsonResponse({"report": result["report"], "turn_id": turn_id, "match": match})
@@ -657,12 +661,45 @@ def chat_opinion(request):
     if sent["n"] >= MAX_OPINIONS_PER_DAY:
         return JsonResponse({"error": "오늘은 더 보낼 수 없어요. 내일 다시 보내 주세요."}, status=429)
     ChatOpinion.objects.create(
-        message=message, device_id=str(data.get("device") or "")[:64],
+        message=message,
         user_agent=(request.META.get("HTTP_USER_AGENT") or "")[:200],
     )
     sent["n"] += 1
     request.session["opinion_sent"] = sent
     return JsonResponse({"ok": True})
+
+
+@require_http_methods(["GET", "POST"])
+def chat_patch_poll(request):
+    """패치 노트 안의 투표: GET은 결과와 내 표, POST는 기기당 한 번 투표."""
+    from django.db import IntegrityError, transaction
+
+    from chat import patch_polls
+
+    if request.method == "POST":
+        try:
+            data = json.loads(request.body or b"{}")
+        except ValueError:
+            return JsonResponse({"error": "잘못된 요청입니다."}, status=400)
+    else:
+        data = request.GET
+    key = str(data.get("key") or "")[:40]
+    device = str(data.get("device") or "")
+    options = patch_polls.definitions().get(key)
+    if not options:
+        return JsonResponse({"error": "없는 투표예요."}, status=404)
+    if not patch_polls.DEVICE_RE.match(device):
+        return JsonResponse({"error": "기기를 확인할 수 없어요."}, status=400)
+    if request.method == "POST":
+        option = data.get("option")
+        if isinstance(option, bool) or not isinstance(option, int) or not 0 <= option < len(options):
+            return JsonResponse({"error": "선택지를 확인해 주세요."}, status=400)
+        try:
+            with transaction.atomic():
+                PatchPollVote.objects.get_or_create(poll_key=key, device_id=device, defaults={"option": option})
+        except IntegrityError:
+            pass
+    return JsonResponse(patch_polls.summary(key, options, device))
 
 
 @require_http_methods(["POST"])
@@ -674,8 +711,8 @@ def chat_batch_create(request):
     uploads = request.FILES.getlist("images")
     if not uploads:
         return JsonResponse({"error": "이미지 파일이 없습니다."}, status=400)
-    if len(uploads) > batch_service.MAX_IMAGES_PER_JOB:
-        return JsonResponse({"error": f"한 번에 {batch_service.MAX_IMAGES_PER_JOB}장까지 올릴 수 있어요."}, status=400)
+    if len(uploads) > batch_service.max_images():
+        return JsonResponse({"error": f"한 번에 {batch_service.max_images()}장까지 올릴 수 있어요."}, status=400)
     files = []
     for f in uploads:
         mime = f.content_type or "image/png"
@@ -684,7 +721,7 @@ def chat_batch_create(request):
         files.append((f.read(), mime))
     if batch_service.pending_total() + len(files) > batch_service.MAX_PENDING_TOTAL:
         return JsonResponse({"error": "지금 분석 대기가 많아요. 잠시 뒤에 다시 올려 주세요."}, status=429)
-    job = batch_service.create_job(result, files)
+    job = batch_service.create_job(result, files, request_devices(request))
     return JsonResponse({"job_id": str(job.id), "total": len(files)})
 
 

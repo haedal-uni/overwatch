@@ -19,6 +19,7 @@ from chat.domain.answer_format import (
     enforce_ranking_order,
     is_short_style,
     extract_inline_suggested_questions,
+    add_missing_skill_keys,
     fix_skill_keys,
     format_perk_answer,
     label_swap_reasons,
@@ -48,6 +49,7 @@ from chat.domain.heroes import (
 from chat.domain.intent_rules import (
     is_performance_comparison_question,
     is_explanation_question,
+    also_asks_swap,
     is_hero_enumeration_request,
     is_named_hero_howto_question,
     is_other_hero_request,
@@ -65,6 +67,7 @@ from chat.domain.intent_rules import (
 )
 from chat.rag.doc_sections import get_hero_playstyle, get_hero_teamplay, get_skill_keys, get_skill_tag_index, skill_key_reference
 from chat.rag.llm_utils import call_llm_text, call_llm_text_creative, safe_json_loads
+from chat.graph.compound_evidence import TACTICS_FACTS
 from chat.graph.nodes_retrieval import combo_question_hero
 from chat.rag.target_priorities import target_rule_line
 from chat.domain.prompts import (
@@ -81,8 +84,8 @@ from chat.domain.stat_verdicts import entries_from_stat_dicts, ranked_scores, te
 logger = logging.getLogger(__name__)
 
 
-def _skill_reference_text(state: ChatbotGraphState, *extra_heroes) -> str:
-    """이번 턴에 등장하는 영웅들의 스킬 단축키 표(원본 문서 기준)."""
+def _turn_heroes(state: ChatbotGraphState, *extra_heroes) -> list:
+    """이번 턴에 등장하는 영웅들(자기 영웅·주제·상대·아군·메시지 속)."""
     heroes = [
         *extra_heroes,
         state.get("current_hero"),
@@ -92,7 +95,12 @@ def _skill_reference_text(state: ChatbotGraphState, *extra_heroes) -> str:
         *(state.get("ally_team") or []),
         *find_all_heroes(state.get("message", "") or ""),
     ]
-    reference = skill_key_reference([h for h in heroes if h])
+    return [h for h in heroes if h]
+
+
+def _skill_reference_text(state: ChatbotGraphState, *extra_heroes) -> str:
+    """이번 턴에 등장하는 영웅들의 스킬 단축키 표(원본 문서 기준)."""
+    reference = skill_key_reference(_turn_heroes(state, *extra_heroes))
     return (
         "아래 영웅의 스킬은 이 표에 있는 이름으로만 부르고, 단축키를 붙일 때는 표를 그대로 따라라(원본 문서 기준). "
         "표에 없는 스킬 이름을 지어내거나 다른 영웅의 스킬 이름을 섞지 마라.\n" + (reference or "(해당 영웅 없음)")
@@ -169,6 +177,9 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
         other_hero_request = is_other_hero_request(raw_message) and not skill_tag
         if other_hero_request:
             pick_request = True
+        if state.get("compound_swap_target"):
+            pick_request = hero_enumeration = other_hero_request = False
+            pick_role = None
         named_howto = is_named_hero_howto_question(raw_message) and not pick_request
         if pick_role and not role_filter_explicit and not current_hero_role:
             role_filter = pick_role
@@ -448,7 +459,13 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
 
         # 자기 영웅을 아는 상황 질문은 그 영웅으로 버티는 법이 먼저고, 교체 추천은 맨 끝에 붙인다.
         playing_hero = state.get("current_hero")
-        swap_last = bool(playing_hero) and state.get("intent") == "situation"
+        # 대처법과 교체를 함께 물은 질문도 같은 순서(대처 → 맨 끝 교체 블록)로 답한다.
+        swap_too = (
+            not state.get("compound_swap_target")
+            and state.get("intent") not in ("swap", "counter")
+            and also_asks_swap((state.get("message") or "").split("이어서 묻는 말:")[-1])
+        )
+        swap_last = bool(playing_hero) and (state.get("intent") == "situation" or swap_too)
         swap_last_rule = (
             f"본문은 {playing_hero}로 이 상황을 버티는 방법으로 채워라. 다른 영웅 추천은 "
             "\"바로 할 것 3가지\" 뒤, 답변 맨 끝에만 \"영웅을 바꾼다면: 영웅1(역할), 영웅2(역할)\" "
@@ -718,6 +735,20 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
             )
             markdown_forbidden_line = "- 마크다운 문법(**, *, #, - 등)"
 
+        # 묻는 모양에 상관없이 지킬 답하기 규칙.
+        style_rules_1to5 += (
+            "\n※ 해도 되는지 묻는 말(\"들어가?\", \"써도 돼?\")에는 첫 줄에서 된다/안 된다와 그 조건을 먼저 말해라."
+            "\n※ 스킬을 쓰는 쪽과 맞는 쪽을 바꾸지 마라. 기술을 다시 눌러 취소하는 것처럼 시전자의 조작은 그 영웅만 할 수 있고 "
+            "맞은 쪽의 대처로 적지 마라."
+            "\n※ 질문이 둘 이상이면 하나도 빠뜨리지 말고 모두 답해라."
+        )
+        # 대처법과 교체를 함께 물으면 대표 의도의 \"교체 금지\" 지시보다 이 지시가 앞선다.
+        if swap_too and not swap_last:
+            style_rules_1to5 += (
+                "\n※ 이 질문은 바꿀 영웅도 함께 물었다. 앞 질문에 답한 뒤 답변 맨 끝에 \"영웅을 바꾼다면: 영웅1, 영웅2\" 한 줄과 "
+                "영웅마다 \"- 영웅: 이유\" 한 줄을 반드시 적어라(최대 2명, 허용 영웅 안에서). 다른 영웅 추천을 막는 지시는 이 블록에는 적용하지 않는다."
+            )
+
         # 답변 스타일 자체를 묻는 질문은 실제 규칙을 근거로 설명하게 한다(모델이 짐작으로 답하지 않게).
         raw_question = (state.get("message") or "").split("이어서 묻는 말:")[-1]
         if explanation_question and re.search(r"간단히|자세히|명령조", raw_question) and not find_all_heroes(raw_question):
@@ -730,7 +761,15 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
 
         # 영웅 유지 안내는 stay일 때만 넣는다(우선 타겟 질문은 형식이 따로 있다).
         stay_intent_block = ""
-        if state.get("intent") == "stay" and not state.get("is_target_priority_question"):
+        if state.get("compound_swap_target"):
+            matchup_fact = TACTICS_FACTS.get((playing_hero, state["compound_swap_target"]), "")
+            stay_intent_block = (
+                f"\n6. 이번 답변은 {playing_hero}로 {state['compound_swap_target']}를 상대하는 "
+                "방법만 맡는다. 스킬 사용 시점을 물으면 첫 문장에서 그 시점을 답해라. "
+                "교체 후보와 여러 영웅의 스킬 목록은 본문에 쓰지 마라. "
+                f"{matchup_fact}"
+            )
+        elif state.get("intent") == "stay" and not state.get("is_target_priority_question"):
             stay_intent_block = f"""
 6. 사용자가 특정 영웅을 하고 싶다, 쓸 것이다, 고정으로 한다, 원챔이다, 해도 되냐고 말한 경우
    다른 영웅 추천을 먼저 하지 마라.
@@ -738,7 +777,7 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
 
         # performance_improve는 교체 의도가 아니라는 지시(비교 질문에는 넣지 않는다).
         performance_improve_instruction = ""
-        if state.get("intent") == "performance_improve" and len(state.get("compared_heroes") or []) < 2:
+        if state.get("intent") == "performance_improve" and len(state.get("compared_heroes") or []) < 2 and not swap_too:
             performance_improve_instruction = """
 9. 사용자는 지금 영웅을 계속 플레이하면서 스탯/실력/운영을 개선하고 싶어하는
    것이지, 다른 영웅으로 바꾸고 싶어하는 게 아니다. "추천 영웅" 블록을 만들거나
@@ -755,6 +794,15 @@ def generate_answer_node(state: ChatbotGraphState) -> ChatbotGraphState:
     요청한 게 아니라면(예: 좋은 자리, 타이밍, 시야 확보를 묻는 질문), 영웅별
     추천 목록 형식으로 답하지 말고 질문에 직접 답하는 문단으로 설명해라.
     영웅 이름은 예시가 필요할 때만 짧게 언급해도 된다."""
+
+        # 맵 이름 없이 맵 특징만 말한 질문은 특징 → 해당 맵들 → 조합 방식 → 영웅 순서로 답한다.
+        if state.get("llm_map_feature"):
+            map_strategy_instruction += """
+11. 사용자가 맵 이름 없이 맵의 특징만 말하고 조합이나 영웅을 물었다. 아래 내용을 이 순서로 이어지는 문단으로 답해라.
+    먼저 검색 결과의 "전장 구조 태그"에서 그 특징에 해당하는 분류와 그 분류의 맵 이름들을 알려준다(한 맵만 말하지 않는다).
+    다음으로 그 특징에서 중요한 조합 방식을 검색 결과의 조합 태그·포지션 묶음 기준으로 설명한다.
+    마지막으로 그 방식에 맞는 영웅을 역할별로 예로 든다. 문서에 없는 맵 이름은 쓰지 않는다.
+    "(1)", "1." 같은 번호나 "전장 구조 및 관련 맵", "조합 방식", "추천 영웅 예시" 같은 소제목을 붙이지 마라. 위 순서는 지시일 뿐 답변의 구성 표기가 아니다."""
 
         # 카드 모드가 아닌 composition은 평가 질문이라 영웅 추천을 막는다.
         composition_evaluation_instruction = ""
@@ -1016,6 +1064,10 @@ answer 값 안에 JSON을 다시 넣지 마라. answer는 사용자에게 보여
   마라. 맞는 값이 사람마다 달라서, 검색된 문서에 수치가 있어도 쓰지 않는다. 사용자가
   직접 물었을 때만 특정 값을 정해 주지 말고 고르는 기준을 말해라.
 - 사용자 질문을 고쳐 쓴 제목 줄("~와 ~ 안내", "~ 방법 정리")로 답변을 시작하지 마라.
+- 한 문장이나 낱말 중간에서 줄을 바꾸지 마라. 줄바꿈은 문단 사이와 항목 사이에만 쓴다.
+- 질문의 주어와 대상 방향을 바꾸지 마라. "상대 스킬을 어떻게 부수는지·막는지·피하는지" 물으면 그 스킬을 상대로
+  내 영웅이 할 수 있는 행동을 답해라. 문서에 "상대 스킬이 내 스킬을 쉽게 부순다" 같은 상성 문장이 있어도
+  그것을 질문에 대한 방법처럼 쓰지 마라.
 - 사용자가 말하지 않은 상황을 단정적으로 지어내서 답변 서두에 전제로 깔지 마라.
   "이번 사용자 질문" 원문에 없는 상대의 의도나 행동을 사실처럼 서술하지 말고,
   사용자가 실제로 말한 내용과 위 컨텍스트에 있는 정보만 근거로 답해라.
@@ -1153,6 +1205,13 @@ answer 값 안에 JSON을 다시 넣지 마라. answer는 사용자에게 보여
                         f"위 추천은 {role_label_kor} 영웅 기준으로 제한되었습니다."
                     )
                 answer = answer + notice
+
+        # 교체까지 물은 답의 교체 블록에는 상대 영웅을 남기지 않는다.
+        if swap_too and "영웅을 바꾼다면" in answer:
+            enemies = [h for h in dict.fromkeys([*(state.get("enemy_team") or []), state.get("target_enemy")]) if h]
+            head, marker, tail = answer.partition("영웅을 바꾼다면")
+            if enemies and find_all_heroes(tail):
+                answer = head + remove_from_recommendation_lines(marker + tail, enemies)
 
         # 스킬 태그 목록 질문은 문서 태그 표에 없는 영웅 줄을 지운다(LLM이 비슷한 성질의 영웅을 덧붙인다).
         if skill_tag and hero_enumeration:
@@ -1828,6 +1887,9 @@ def format_response_node(state: ChatbotGraphState) -> ChatbotGraphState:
     # 스킬 단축키는 LLM이 틀리게 쓰는 일이 잦아 원본 문서 표로 다시 맞춘다.
     skill_keys = get_skill_keys()
     answer = fix_skill_keys(answer, skill_keys)
+    # 키를 빼먹은 스킬 이름에는 단축키를 붙인다(이번 턴에 등장하는 영웅의 스킬만).
+    turn_keys = {h: skill_keys[h] for h in _turn_heroes(state) if h in skill_keys}
+    answer = add_missing_skill_keys(answer, turn_keys)
     # 추천이 한 역할뿐이면 이름 옆 역할 괄호는 군더더기다.
     answer = drop_single_role_labels(unify_role_labels(answer))
     answer = replace_dying_word(answer)

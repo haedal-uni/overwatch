@@ -48,18 +48,21 @@ def has_numbers(match):
     return any(p.get("kills") is not None or p.get("damage") is not None for p in (match or {}).get("ally") or [])
 
 
-def record_match(match):
+def record_match(match, turn_id=""):
     """숫자를 읽은 판만 저장하고 식별값을 돌려준다(저장에 실패해도 분석은 계속된다)."""
     if not has_numbers(match):
         return None
     key = stat_key(match)
     try:
-        MatchStat.objects.get_or_create(stat_key=key, defaults={
+        stat, created = MatchStat.objects.get_or_create(stat_key=key, defaults={
             "ally": [_row(p) for p in match.get("ally") or []],
             "enemy": [_row(p) for p in match.get("enemy") or []],
             "self_hero": match.get("self_hero") or "",
             "self_rank": match.get("self_rank"),
+            "turn_id": turn_id or "",
         })
+        if not created and turn_id and not stat.turn_id:
+            MatchStat.objects.filter(pk=stat.pk).update(turn_id=turn_id)
     except Exception:
         logger.exception("판 통계 저장 실패")
         return None

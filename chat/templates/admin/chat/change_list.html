@@ -1,9 +1,17 @@
 {% extends "admin/change_list.html" %}
 
 {% block content %}
+{% if opts.model_name == 'chatlog' or opts.model_name == 'errorchatlog' or opts.model_name == 'unsatisfiedchatlog' or opts.model_name == 'unknownscoreboardlog' %}
 <div style="margin:0 0 12px;">
   <a class="button default" href="{% url 'admin:chat_chatlog_users' %}">👥 사용자별 대화 기록 보기 (날짜별·방문별)</a>
+  {% if opts.model_name == 'chatlog' %}
+  <form method="get" action="{% url 'admin:chat_chatlog_download_all' %}" style="display:inline-flex; gap:10px; align-items:center; margin-left:8px;">
+    <button type="submit" class="button">⬇ 전체 채팅 로그 다운로드</button>
+    <label style="font-size:13px;"><input type="checkbox" name="cols" value="device_id"> 기기 ID 포함</label>
+  </form>{% endif %}
 </div>
+{% endif %}
+{% if opts.model_name == 'chatlog' or opts.model_name == 'errorchatlog' or opts.model_name == 'unsatisfiedchatlog' or opts.model_name == 'unknownscoreboardlog' %}
 <details class="intent-legend">
   <summary>intent(질문 의도) 값 설명 펼치기/접기</summary>
   <table>
@@ -63,5 +71,6 @@
     </tbody>
   </table>
 </details>
+{% endif %}
 {{ block.super }}
 {% endblock %}

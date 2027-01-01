@@ -1,7 +1,7 @@
 [project]
 name = "overwatch"
 version = "0.1.0"
-description = "Add your description here"
+description = "오버워치 2 RAG 코칭 챗봇"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,6 +13,10 @@ dependencies = [
     "langchain-huggingface>=1.2.2",
     "langchain-text-splitters>=1.1.2",
     "langgraph>=1.2.4",
+    "numpy>=2.4.6",
+    "opencv-python-headless>=5.0.0.93",
+    "pymysql>=1.2.0",
     "python-dotenv>=1.2.2",
+    "pywebpush>=2.5.0",
     "sentence-transformers>=5.5.1",
 ]

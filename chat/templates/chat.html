@@ -14,7 +14,7 @@
             var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
           });
       window.OW_VISIT_ID = id;
-      // 이 브라우저의 챗봇 기기 ID(처음 열 때 한 번 만들어 둔다)와 같은 브라우저의 게임 기기 ID(읽기만 한다, 없으면 비움).
+      // 이 브라우저의 챗봇 기기 ID(처음 열 때 한 번 만들어 둔다).
       function newId() {
         return (window.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '')
           : Array.from({ length: 32 }, function () { return (Math.random() * 16 | 0).toString(16); }).join('');
@@ -27,8 +27,6 @@
           if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) { deviceId = newId(); localStorage.setItem('owcoach.device.v1', deviceId); }
         } catch (e) { deviceId = ''; }
       }
-      var gameId = '';
-      try { gameId = (JSON.parse(localStorage.getItem('game.player') || '{}') || {}).id || ''; } catch (e) {}
       var orig = window.fetch;
       window.fetch = function (input, init) {
         try {
@@ -38,7 +36,6 @@
             var h = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
             h.set('X-Visit-Id', id);
             if (deviceId) h.set('X-Device-Id', deviceId);
-            if (/^[A-Za-z0-9_-]{8,64}$/.test(gameId)) h.set('X-Game-Device', gameId);
             init.headers = h;
           }
         } catch (e) {}
@@ -1613,6 +1610,11 @@
       overflow: hidden;
     }
 
+    /* 버튼은 글자색을 물려받지 않아 야간 모드에서 검정으로 남는다. 각 버튼의 색 규칙보다 약하게 준다. */
+    :where(.mx-modal) button {
+      color: inherit;
+    }
+
     .mx-head {
       padding: 18px 20px 14px;
       border-bottom: 1px solid var(--line);
@@ -2519,6 +2521,26 @@
       }
     }
 
+    .wait-hint {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      width: fit-content;
+      max-width: 100%;
+      margin-top: 6px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--card-solid);
+      color: var(--text);
+    }
+
+    .wait-hint-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+    .wait-hint-title { font-size: 12px; color: var(--muted); }
+    .wait-hint-content { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; font-size: 13.5px; font-weight: 700; }
+    .wait-hint-content span { display: inline-flex; align-items: center; gap: 4px; }
+    .wait-hint-mini { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+
     .composer {
       padding: 16px 22px 20px;
       border-top: 1px solid var(--line);
@@ -3385,6 +3407,32 @@
         margin-top: 4px
       }
     }
+
+    /* PC(721px 이상)에서만 모달을 넓게 쓴다. 모바일 규칙은 건드리지 않는다. */
+    .opinion-modal .pc-br { display: none; }
+
+    @media (min-width: 721px) {
+      /* 영웅 가이드 */
+      .mx-modal { max-width: 1040px; height: min(760px, 90vh); }
+
+      /* 카운터 카드 대결: 세로로 긴 화면이 아니라 가로로 넓은 창 */
+      .cb-overlay { align-items: center; }
+      .cb-panel { max-width: 880px; height: min(660px, 92vh); border-radius: 24px; border: 1px solid var(--line-strong); box-shadow: var(--shadow); }
+
+      /* 맵 선택: 목록을 넓고 길게 */
+      .select-menu { width: min(480px, calc(100vw - 24px)); }
+      .select-list { max-height: min(460px, 60vh); }
+
+      /* 의견 보내기: 모달을 키우고, 첫 안내 문장 뒤에서 줄을 바꾼다 */
+      .save-modal.opinion-modal { max-width: 640px; padding: 28px; }
+      .opinion-modal .save-modal-sub { font-size: 14px; line-height: 1.6; }
+      .opinion-modal .pc-br { display: inline; }
+      .opinion-modal textarea { min-height: 200px; }
+
+      /* 영웅으로 묻기·죽었어요: 화면 맨 아래에 붙이지 않고 살짝 띄운다 */
+      .ha-overlay { padding-bottom: 7vh; box-sizing: border-box; }
+      .ha-sheet { max-width: 760px; border-radius: 28px; }
+    }
   </style>
 </head>
 
@@ -3583,14 +3631,16 @@
     </main>
   </div>
 
-  <script src="{% static 'chat/event_progress.js' %}"></script>
   <script src="{% static 'chat/voice_input.js' %}"></script>
   <script src="{% static 'chat/my_records.js' %}"></script>
-  <script src="{% static 'chat/batch_upload.js' %}"></script>
+  <script src="{% static 'chat/batch_upload.js' %}?v=desktop-width"></script>
   <script src="{% static 'chat/sync.js' %}"></script>
   <script src="{% static 'chat/hero_ask.js' %}"></script>
+  <script src="{% static 'chat/wait_hint.js' %}" data-icons="{% static 'chat/hero_icons/' %}"></script>
   <script src="{% static 'chat/death_btn.js' %}"></script>
   <script src="{% static 'chat/card_battle.js' %}"></script>
+  <script src="/pwa/intro.js"></script>
+  <script src="{% static 'chat/intro_slides.js' %}" data-icons="{% static 'chat/hero_icons/' %}"></script>
   <script>
     const maps = [
       { group: '전체', name: '맵 선택 없이 질문하기', mode: 'none' },
@@ -3920,6 +3970,7 @@
       const formData = new FormData();
       formData.append('image', file, file.name || 'scoreboard.png');
       formData.append('with_feedback', withFeedback ? '1' : '0');
+      await contextReset;
       let res;
       try {
         res = await fetch('/chat/api/scoreboard/', {
@@ -3934,6 +3985,10 @@
       return data;
     }
 
+    // 분석은 됐는데 답변만 실패한 판. 서버 문맥이 남아 있는 동안 같은 첨부를 다시 보내면 재사용한다.
+    const BOARD_REUSE_MS = 5 * 60 * 1000;
+    let retryBoard = null;
+
     // 질문이 있으면 표는 접어서 답 위에 붙이고, 없으면 지금처럼 표+코치 피드백을 보여준다.
     async function sendWithImage(file, text) {
       addMessage('user', text || '스탯창 분석해줘', { context: '스탯창 이미지 첨부', stats: text ? hasStats(text) : false, recent: Boolean(text) });
@@ -3941,7 +3996,9 @@
       clearAttachedImage();
       setBusyUI(true); uploadBtn.disabled = true; addTyping(IMAGE_TYPING_STEPS);
       try {
-        const board = await requestScoreboard(file, !text);
+        const reuse = text && retryBoard && retryBoard.file === file && Date.now() - retryBoard.at < BOARD_REUSE_MS;
+        const board = reuse ? retryBoard.board : await requestScoreboard(file, !text);
+        retryBoard = text ? { file, board, at: reuse ? retryBoard.at : Date.now() } : null;
         if (!text) {
           removeTyping();
           addMessage('ai', formatScoreboardResult(board), { turnId: board.turn_id, match: board.match, matchId: board.turn_id });
@@ -3954,13 +4011,19 @@
         addMessage('ai', data.answer || '답변이 비어 있습니다.', { suggested: data.suggested_questions || [], choiceButtons: data.choice_buttons || [], turnId: data.turn_id, matchupCard: data.matchup_card, recommendCard: data.recommend_card, scoreboardTable: board.report, match: board.match, matchId: board.turn_id });
       } catch (err) {
         removeTyping(); showError(err.message || '이미지 분석에 실패했습니다.');
+        // 바로 다시 보낼 수 있게 글과 첨부를 되돌린다(그사이 새로 넣은 것은 덮지 않는다).
+        if (!pendingImage) attachImage(file);
+        restoreInput(text);
       } finally {
         setBusyUI(false); uploadBtn.disabled = false; input.focus();
       }
     }
 
-    // 업로드 버튼을 누를 때마다 캡쳐 방법 안내 모달을 띄운다(매번).
+    // 캡쳐 방법 안내 모달은 하루에 한 번만 띄운다("확인했어요"를 누른 날 기준).
+    const GUIDE_SEEN_KEY = 'owcoach.guide.day';
     function openScoreboardGuideModal(onConfirm) {
+      const today = new Date().toDateString();
+      try { if (localStorage.getItem(GUIDE_SEEN_KEY) === today) { onConfirm(); return; } } catch (e) { }
       const overlay = document.createElement('div'); overlay.className = 'save-modal-overlay';
       const modal = document.createElement('div'); modal.className = 'save-modal';
       modal.innerHTML = `
@@ -3977,6 +4040,7 @@
       modal.querySelector('#scoreboardGuideCloseBtn').addEventListener('click', () => overlay.remove());
       modal.querySelector('#scoreboardGuideConfirmBtn').addEventListener('click', () => {
         overlay.remove();
+        try { localStorage.setItem(GUIDE_SEEN_KEY, today); } catch (e) { }
         onConfirm();
       });
     }
@@ -4589,6 +4653,7 @@
       (options.choiceButtons || []).forEach(item => {
         if (!item || !item.label) return;
         const btn = document.createElement('button'); btn.className = 'suggest-btn'; btn.textContent = item.label;
+        btn.dataset.choice = item.type || '';
         btn.addEventListener('click', () => {
           if (btn.disabled) return;
           if (item.type === 'role_filter') sendRoleFilter(item.value, item.label);
@@ -4607,10 +4672,6 @@
         box.appendChild(btn); has = true;
       });
       return has ? box : null;
-    }
-    // 미니 게임을 해 본 기기면 그 기기 ID를 읽는다(좋은 의견에 관리자가 게임 선물을 보낼 때 쓴다, 게임이 없으면 빈 값).
-    function gameDeviceId() {
-      try { return (JSON.parse(localStorage.getItem('game.player') || '{}') || {}).id || ''; } catch (e) { return ''; }
     }
     function buildFeedbackUI(turnId) {
       const row = document.createElement('div'); row.className = 'feedback-row';
@@ -4641,7 +4702,7 @@
           const res = await fetch('/chat/api/feedback/', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
-            body: JSON.stringify({ turn_id: turnId, reason, device: gameDeviceId() })
+            body: JSON.stringify({ turn_id: turnId, reason })
           });
           const data = await parseJsonOrThrow(res);
           if (!res.ok || data.error) throw new Error(data.error || '피드백 전송에 실패했습니다.');
@@ -4664,7 +4725,7 @@
       [0, '질문을 살펴보고 있어요'],
       [1800, '영웅 자료에서 근거를 찾고 있어요'],
       [4200, '답변을 정리하고 있어요'],
-      [8000, '거의 다 됐어요. 조금만 기다려 주세요'],
+      [8000, '답변을 만들고 있어요. 조금만 기다려 주세요'],
       [14000, '평소보다 오래 걸리고 있어요. 잠시만 기다려주세요'],
     ];
     const IMAGE_TYPING_STEPS = [
@@ -4722,6 +4783,7 @@
       return e;
     }
     async function requestChat(body) {
+      await contextReset;
       let res;
       try {
         res = await fetch('/chat/api/', {
@@ -4733,7 +4795,11 @@
       } catch (e) { throw abortAsCancel(e); }
       const data = await parseJsonOrThrow(res);
       if (!res.ok || data.error) throw new Error(data.error || '응답 중 오류가 발생했습니다.');
+      retryBoard = null;
       return data;
+    }
+    function restoreInput(text) {
+      if (text && !input.value) { input.value = text; autoResize(); }
     }
     // "영웅으로 묻기"가 만든 질문이면 말풍선 위에 고른 영웅 얼굴을 붙인다.
     let pendingHeroes = null;
@@ -4748,15 +4814,16 @@
       addMessage('user', text, { stats: hasStats(text), context: ctx, recent: true, heroes });
       input.value = ''; autoResize();
       setBusyUI(true); addTyping();
+      window.OwWaitHint?.attach($('typing'), text);
+      messages.scrollTop = messages.scrollHeight;
       try {
         const data = await requestChat(buildRequestBody(text));
         removeTyping();
         // 오버워치와 무관한 질문(고정 문구로 답한 것)은 미션 횟수에 세지 않는다.
-        if (window.OwEvents && data.intent !== 'off_topic' && data.recommendation_type !== 'off_topic') OwEvents.chat(text);
         addMessage('ai', data.answer || '답변이 비어 있습니다.', { suggested: data.suggested_questions || [], choiceButtons: data.choice_buttons || [], turnId: data.turn_id, matchupCard: data.matchup_card, recommendCard: data.recommend_card });
       } catch (err) {
         removeTyping(); showError(err.message || '연결에 실패했습니다.');
-        if (err.cancelled) { input.value = text; autoResize(); }
+        restoreInput(text);
       } finally {
         setBusyUI(false); input.focus();
       }
@@ -4806,10 +4873,13 @@
       clearAttachedImage();
       messages.innerHTML = WELCOME_HTML;
     }
-    async function resetServer() {
-      try {
-        await fetch('/chat/api/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() }, body: JSON.stringify({ reset: true }) });
-      } catch (e) { }
+    // 질문·분석 요청은 문맥 비우기가 끝난 뒤에 보낸다(늦게 도착한 reset이 새 문맥을 지우지 않게).
+    let contextReset = Promise.resolve();
+    function resetServer() {
+      retryBoard = null;
+      contextReset = fetch('/chat/api/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() }, body: JSON.stringify({ reset: true }) })
+        .catch(() => { });
+      return contextReset;
     }
     $('resetBtn').addEventListener('click', () => { resetScreen(); resetServer(); });
     $('themeBtn').addEventListener('click', () => {
@@ -5017,10 +5087,10 @@
     // ── 의견 보내기(답변 불만족과 별개로 챗봇 전반에 대한 의견) ──
     $('opinionBtn')?.addEventListener('click', () => {
       const overlay = document.createElement('div'); overlay.className = 'save-modal-overlay';
-      const modal = document.createElement('div'); modal.className = 'save-modal';
+      const modal = document.createElement('div'); modal.className = 'save-modal opinion-modal';
       modal.innerHTML = `
         <div class="save-modal-header"><h3>의견 보내기</h3><button type="button" class="save-modal-close" aria-label="닫기">×</button></div>
-        <div class="save-modal-sub">불편한 점, 있었으면 하는 기능, 답변 말고 화면이나 기능에 대한 이야기도 좋아요. 답변이 마음에 안 들 때는 답변 아래 "만족스럽지 않았나요?"로 알려 주세요.</div>
+        <div class="save-modal-sub">불편한 점, 있었으면 하는 기능, 답변 말고 화면이나 기능에 대한 이야기도 좋아요.<br class="pc-br"> 답변이 마음에 안 들 때는 답변 아래 "만족스럽지 않았나요?"로 알려 주세요.</div>
         <textarea id="opinionText" maxlength="1000" rows="6" placeholder="의견을 적어 주세요 (1,000자까지)" style="width:100%;box-sizing:border-box;border:1px solid var(--line-strong);border-radius:12px;background:var(--soft);color:var(--text);padding:10px 12px;font:inherit;font-size:15px;resize:vertical;margin-bottom:12px"></textarea>
         <div id="opinionMsg" class="save-modal-sub" style="margin-bottom:10px" hidden></div>
         <button type="button" class="save-modal-save-btn" id="opinionSend">보내기</button>`;
@@ -5037,7 +5107,7 @@
         try {
           const res = await fetch('/chat/api/opinion/', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
-            body: JSON.stringify({ message, device: gameDeviceId() })
+            body: JSON.stringify({ message })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || '보내지 못했어요. 잠시 뒤에 다시 해 주세요.');
@@ -5187,11 +5257,18 @@
       state.history = (entry.messages || []).map(m => ({ role: m.role, text: m.text, options: m.options }));
       renderRecent();
       closeSaveModal();
+      // 화면만 불러오므로 서버 문맥은 비우고, 문맥이 있어야 동작하는 선택 버튼은 끈다.
+      resetServer();
+      messages.querySelectorAll('[data-choice="role_filter"], [data-choice="focus_hero"], [data-choice="roster_size"]').forEach(btn => {
+        btn.disabled = true; btn.classList.add('suggest-btn-used');
+      });
     }
 
     $('saveChatBtn').addEventListener('click', openSaveModal);
 
     renderMapList(); updateContext(); renderRecent();
+    // 새로 연 화면은 비어 있으므로 서버에 남은 이전 대화 문맥도 비운다.
+    resetServer();
   </script>
 </body>
 

@@ -94,6 +94,17 @@ def hero_negated_as_self(hero: Optional[str], text: str) -> bool:
     )
 
 
+# "상대는 윈스턴이야", "적 윈스턴이야"처럼 편 표지가 바로 앞에 붙은 이름은 사용자 자신이 아니다.
+_OTHER_SIDE_MARKER_BEFORE = re.compile(
+    r"(?:상대팀|상대|적팀|적군|적|아군팀|아군|우리팀|우리)\s*(?:은|는|이|가|도|의)?\s*$"
+)
+
+
+def _search_not_side_marked(pattern: str, text: str) -> bool:
+    """pattern이 편 표지 없는 자리에서 한 번이라도 맞으면 True(이름 자체가 match의 시작이어야 한다)."""
+    return any(not _OTHER_SIDE_MARKER_BEFORE.search(text[: m.start()]) for m in re.finditer(pattern, text))
+
+
 def hero_mentioned_as_current_hero(hero: Optional[str], text: str) -> bool:
     """그 영웅을 사용자가 직접 플레이한다고 선언했는지(적 언급과 구분)."""
     normalized = normalize_hero_name(hero)
@@ -126,18 +137,26 @@ def hero_mentioned_as_current_hero(hero: Optional[str], text: str) -> bool:
             text,
         ):
             return True
+        # "X로 Y 막으려면": 다른 영웅을 어떻게 하려는 쪽이 말하는 사람이다("상대 X로"는 제외).
+        goal = re.search(
+            rf"{escaped}\s*(?:로|으로)\s*([^,.?!\n]{{0,15}}?)(?:막|잡|상대하|견제하|이기|버티|죽이)(?:으려|려)", text
+        )
+        if goal and not re.search(r"(?:상대|상대팀|적|적팀)(?:가|이|는|은|의)?\s*$", text[:goal.start()]) and any(
+            h != normalized for h in find_all_heroes(goal.group(1))
+        ):
+            return True
         # 목적격 조사(을/를) + 희망/유지 표현.
-        if re.search(
+        if _search_not_side_marked(
             rf"{escaped}\s*(?:을|를)?\s*(?:하고\s*있|하는\s*중|하고\s*싶|하고싶|할\s*거|할건데|"
             rf"쓰고\s*싶|쓰고싶|쓸건데|계속|유지|고정|원챔)",
             text,
         ):
             return True
         # 서술격 조사만 붙는 표현.
-        if re.search(rf"{escaped}\s*(?:인데요|인데|이야|이거든|임|입니다|이에요|예요)", text):
+        if _search_not_side_marked(rf"{escaped}\s*(?:인데요|인데|이야|이거든|임|입니다|이에요|예요)", text):
             return True
         # 조사 없이 "하다" 활용형만 붙는 표현.
-        if re.search(rf"{escaped}\s*(?:하는데요|하는데|할\s*때|하다가)", text):
+        if _search_not_side_marked(rf"{escaped}\s*(?:하는데요|하는데|할\s*때|하다가)", text):
             return True
         # 로/으로 뒤에 다른 영웅명이 끼는 상대법 질문.
         if any(word in text for word in _STAY_OPERATION_WORDS):
@@ -211,7 +230,23 @@ def extract_ally_team(text: str) -> List[str]:
         heroes = find_all_heroes(chunk)
         if heroes:
             return heroes
-    return []
+    return _bare_ally_list_before_self(text)
+
+
+# 문장 맨 앞의 영웅 나열 뒤에 "인데 난/나는 …"이 오면 그 나열은 사용자 팀이다("오리사 솔저 시온 메르시 인데 난 뭘할까").
+_BARE_LIST_BEFORE_SELF_RE = re.compile(
+    r"^\s*([가-힣A-Za-z0-9\.,\s]+?)\s*(?:인데요?|이고|이에요|예요)\s*(?:난|나는|내가|저는|제가)(?![가-힣])"
+)
+
+
+def _bare_ally_list_before_self(text: str) -> List[str]:
+    match = _BARE_LIST_BEFORE_SELF_RE.search(text or "")
+    if not match:
+        return []
+    tokens = [t for t in re.split(r"[\s,]+", match.group(1)) if t]
+    if len(tokens) < 3 or not all(find_all_heroes(t) for t in tokens):
+        return []
+    return find_all_heroes(match.group(1))
 
 
 # 조합 평가 질문과 추천 요청 질문을 가르는 표현.
@@ -248,6 +283,13 @@ _PICK_QUESTION_RE = re.compile(
 )
 
 
+# "탱커 뭐 하지?"처럼 꾸밈말 없이 역할을 대고 고를 영웅을 묻는 구조(편을 가리키는 말이 앞에 있으면 제외).
+_BARE_ROLE_PICK_RE = re.compile(
+    r"(?:^|(?<!상대)(?<!우리)(?<!아군)(?<!팀)(?<!적)\s)()(탱커|딜러|힐러)(?:은|는)?\s*"
+    r"(?:뭐|뭘|누구|누굴)\s*(?:가|를|을|로)?\s*(?:하지|할까|하면\s*좋|고르|골라|뽑|픽|좋아|좋을|좋지|맞아|맞을)"
+)
+
+
 def _ends_with_nieun(word: str) -> bool:
     last = word[-1] if word else ""
     return "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 == 4
@@ -264,7 +306,7 @@ def _pick_question_match(message: str):
     for match in _PICK_QUESTION_RE.finditer(message):
         if _ends_with_nieun(match.group(1)):
             return match
-    return None
+    return _BARE_ROLE_PICK_RE.search(message)
 
 
 def is_pick_request(message: str) -> bool:
@@ -759,8 +801,17 @@ def infer_intent_by_rule(message: str, context: Dict[str, Any]) -> str:
     if any(word in text for word in ["계속 쓰고", "계속 하고", "유지", "그 영웅", "현재 영웅", "내가 계속"]):
         return "stay"
 
+    # 6-2. stay: 영웅 이름 없이 상대하는 법을 묻는 말("상대 다이브 대처법 알려줘").
+    if re.search(r"상대", text) and re.search(r"대처|상대하는\s*법|상대법", text):
+        return "stay"
+
     # 7. 플레이 개선 의도
-    if any(word in text for word in ["딜량", "데스", "킬", "스탯", "어떻게 플레이", "어떻게 해야", "운영", "잘하는 법"]):
+    if any(word in text for word in ["딜량", "데스", "킬", "스탯", "어떻게 플레이", "어떻게 해야", "운영", "잘하는 법", "어떻게 활용"]):
+        return "performance_improve"
+    if re.search(r"플레이.{0,4}어떻게", text):
+        return "performance_improve"
+    # 스킬을 누구에게 쓸지 묻는 질문은 그 스킬을 쓰는 플레이 질문이다.
+    if asks_skill_recipient(text):
         return "performance_improve"
 
     # 8. 맵 전략 의도
@@ -1182,11 +1233,26 @@ _DIFFERENCE_QUESTION_RE = re.compile(r"차이\s*(가|는|점|좀)?\s*(뭐|머|�
 _KNOW_HOW_RE = re.compile(r"어떻게\s*알(?![가-힣]*\s*고)|알\s*수\s*(있|없)")
 
 
+# 누가 할 수 있는지를 묻는 사실 질문("누가 정화할 수 있어?").
+_WHO_CAN_RE = re.compile(r"(누가|누구가)(?!\s*(더|제일|가장))[^?.!\n]{0,30}?(수\s*있|수\s*없)")
+
+
+# 교체할 영웅까지 함께 묻는 말("힘들면 누구로 바꿔?").
+_ALSO_SWAP_RE = re.compile(r"(누구|누굴|뭐|뭘|무슨\s*영웅|어떤\s*영웅|어느\s*영웅)\s*(으?로)?\s*(바꿔|바꾸|바꿀|바꿔야|교체|갈아)")
+
+
+def also_asks_swap(message: str) -> bool:
+    """다른 것을 물으면서 바꿀 영웅도 함께 묻는지(교체만 묻는 한 문장은 아니다)."""
+    text = (message or "").strip()
+    match = _ALSO_SWAP_RE.search(text)
+    return bool(match and re.search(r"[?.!\n]\s*\S|(고|는데|며),?\s", text[:match.start()]))
+
+
 def is_explanation_question(message: str) -> bool:
     """할 일이 아니라 뜻·이유·사실 여부·차이를 묻는 질문인지("3가지"를 붙이지 않는다)."""
     return bool(message and (
         _MEANING_QUESTION_RE.search(message) or _CHECK_QUESTION_RE.search(message) or _DIFFERENCE_QUESTION_RE.search(message)
-        or _KNOW_HOW_RE.search(message)
+        or _KNOW_HOW_RE.search(message) or _WHO_CAN_RE.search(message)
     ))
 
 
@@ -1209,6 +1275,25 @@ def is_previous_answer_followup(message: str, previous_answer: str) -> bool:
         if len(stem) >= 3 and stem in previous_answer:
             return True
     return False
+
+
+# 앞 제안에 이의를 다는 표현("~지 않을까?", "~지 않나?").
+_SUGGESTION_DOUBT_RE = re.compile(r"(지|잖)\s*않(을까|나|니|겠)")
+_SHORT_FOLLOWUP_MAX_LEN = 25
+
+
+def is_short_context_followup(message: str) -> bool:
+    """혼자서는 질문이 안 되고 앞 질문에 기대는 짧은 이어 묻기인지(새 영웅·편 표지·맵이 없고 이름 생략 후속, 앞 제안 이의, 내용 없는 1인칭 질문)."""
+    text = (message or "").strip()
+    if not text or len(text) > _SHORT_FOLLOWUP_MAX_LEN or _SIDE_MARKER_PATTERN.search(text):
+        return False
+    if find_map(text):
+        return False
+    if is_ellipsis_followup(text):
+        return True
+    if _SUGGESTION_DOUBT_RE.search(text):
+        return True
+    return bool(mentions_self(text) and not find_all_heroes(text))
 
 
 # 사용자 자신을 가리키는 1인칭 표현.

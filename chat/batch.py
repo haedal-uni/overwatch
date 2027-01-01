@@ -32,6 +32,21 @@ IDLE_POLLS = 24  # 일이 없는 채로 이만큼(5초씩) 지나면 일꾼 스�
 
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
+def settings_values():
+    """관리자 '챗봇 설정'의 (분석 간격, 한도 오류 쉬는 시간, 한 번에 올릴 장수). 읽지 못하면 위 기본값."""
+    from chat.site_settings import batch_settings
+
+    try:
+        gap, wait, most = batch_settings()
+        return max(1, gap), max(1, wait), max(1, most)
+    except Exception:  # noqa: BLE001
+        return GAP_SECONDS, QUOTA_WAIT_SECONDS, MAX_IMAGES_PER_JOB
+
+
+def max_images():
+    return settings_values()[2]
+
+
 _lock = threading.Lock()
 _thread = None
 
@@ -44,10 +59,10 @@ def pending_total():
     return BatchImage.objects.filter(status__in=["pending", "processing"]).count()
 
 
-def create_job(result, files):
+def create_job(result, files, devices=None):
     """files: [(바이트, mime_type)]. 임시 파일을 저장하고 작업을 만든다."""
     purge_old()
-    job = BatchJob.objects.create(id=uuid.uuid4(), result=result)
+    job = BatchJob.objects.create(id=uuid.uuid4(), result=result, **(devices or {}))
     folder = os.path.join(upload_root(), str(job.id))
     os.makedirs(folder, exist_ok=True)
     rows = []
@@ -138,13 +153,14 @@ def process_one(img):
     admin_log = result.get("admin_log", {})
     try:
         save_chat_log(
+            device_id=img.job.device_id,
             log_session_id=f"batch-{img.job_id}", turn_id=turn_id, role="AI", message=result["report"],
             intent="scoreboard_analysis", current_hero=admin_log.get("self_hero"),
             metadata={"source": "chat_scoreboard_batch", "admin_log": admin_log, **unknown_flags(admin_log)},
         )
     except Exception:
         logger.exception("일괄 올리기 로그 저장 실패")
-    key = record_match(match) if match else None
+    key = record_match(match, turn_id) if match else None
     if not key:
         _finish(img, "failed", error="숫자를 읽지 못했어요", turn_id=turn_id)
         return False
@@ -175,7 +191,8 @@ def _run():
                 logger.exception("일괄 올리기 처리 실패")
                 BatchImage.objects.filter(pk=img.pk, status="processing").update(status="failed", error="분석 중 오류가 났어요")
                 quota = False
-            time.sleep(QUOTA_WAIT_SECONDS if quota else GAP_SECONDS)
+            gap, quota_wait, _ = settings_values()
+            time.sleep(quota_wait if quota else gap)
     finally:
         close_old_connections()
 

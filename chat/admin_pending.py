@@ -10,7 +10,7 @@ from django.utils import timezone
 CACHE_SECONDS = 30
 SEEN_SESSION_KEY = "admin_seen"
 
-# (changelist URL 이름, 함수) — 함수는 개수만 돌려준다. chat은 다른 앱을 모르므로 game이 직접 등록한다.
+# (changelist URL 이름, 함수) — 함수는 개수만 돌려준다.
 SHARED = []
 # 관리자마다 다른 값(마지막으로 연 시각 뒤에 생긴 것)이라 캐시하지 않는다.
 PER_USER = []

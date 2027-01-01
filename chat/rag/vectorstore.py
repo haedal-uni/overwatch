@@ -177,10 +177,10 @@ class ChatBot:
     def get_llm(self):
         """Gemini LLM을 최초 호출 시 생성하고 이후 재사용한다."""
         if self._llm is None:
-            api_key = os.getenv("GOOGLE_API_KEY")
+            api_key = os.getenv("CHAT_GEMINI_API_KEY")
 
             if not api_key:
-                raise EnvironmentError("GOOGLE_API_KEY 환경 변수를 설정해주세요.")
+                raise EnvironmentError("CHAT_GEMINI_API_KEY 환경 변수를 설정해주세요.")
 
             from langchain_google_genai import ChatGoogleGenerativeAI
 

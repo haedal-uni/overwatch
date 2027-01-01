@@ -18,13 +18,13 @@
     :root {
       --bg: #eef5ff; --bg2: #f8fbff; --card: #ffffff; --text: #16233b; --muted: #61708a;
       --line: #dbe6f6; --accent: #ff9f1c; --shadow: 0 10px 28px rgba(40, 80, 140, .12);
-      --chat-a: #4f8cff; --chat-b: #7aa9ff; --game-a: #ff9f1c; --game-b: #ffc766;
+      --chat-a: #4f8cff; --chat-b: #7aa9ff;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #081120; --bg2: #0e1a2f; --card: #121f36; --text: #eaf1ff; --muted: #94a3bd;
         --line: #22314d; --accent: #ffb84d; --shadow: 0 10px 28px rgba(0, 0, 0, .4);
-        --chat-a: #3d6fd6; --chat-b: #5b8be8; --game-a: #e08a10; --game-b: #f0a93d;
+        --chat-a: #3d6fd6; --chat-b: #5b8be8;
       }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -37,23 +37,21 @@
     }
     .wrap {
       width: 100%; max-width: 480px; min-height: 100dvh; display: flex; flex-direction: column;
-      padding: calc(48px + env(safe-area-inset-top)) 20px calc(28px + var(--sab, env(safe-area-inset-bottom)));
+      padding: calc(clamp(12px, 4vh, 48px) + env(safe-area-inset-top)) 20px calc(clamp(10px, 2.5vh, 28px) + var(--sab, env(safe-area-inset-bottom)));
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; color: var(--accent); letter-spacing: .02em; }
     .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-    h1 { margin: 14px 0 8px; font-size: 30px; line-height: 1.3; font-weight: 800; letter-spacing: -.02em; }
-    .sub { margin: 0 0 32px; color: var(--muted); font-size: 15px; line-height: 1.6; }
-    .list { display: flex; flex-direction: column; gap: 16px; }
+    h1 { margin: clamp(6px, 1.5vh, 14px) 0 clamp(12px, 3vh, 28px); font-size: clamp(19px, 3.2vh, 24px); line-height: 1.35; font-weight: 800; letter-spacing: -.02em; word-break: keep-all; }
+    .list { display: flex; flex-direction: column; gap: clamp(8px, 1.8vh, 16px); }
     .card {
-      position: relative; display: flex; align-items: center; gap: 16px; padding: 22px 20px;
+      position: relative; display: flex; align-items: center; gap: 16px; padding: clamp(10px, 2.2vh, 22px) 20px;
       border-radius: 24px; text-decoration: none; color: var(--text);
       background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow);
       transition: transform .15s ease, box-shadow .15s ease;
     }
     .card:active { transform: scale(.98); }
-    .ico { flex: none; width: 88px; height: 64px; border-radius: 20px; display: grid; place-items: center; }
+    .ico { flex: none; width: 88px; height: clamp(44px, 8vh, 64px); border-radius: 20px; display: grid; place-items: center; }
     .card.chat .ico { background: linear-gradient(135deg, var(--chat-a), var(--chat-b)); display: flex; align-items: center; justify-content: center; }
-    .card.game .ico { background: linear-gradient(135deg, var(--game-a), var(--game-b)); }
     .faces img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; margin-left: -10px; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); }
     .faces img:first-child { margin-left: 0; }
     .name { flex: 1; min-width: 0; font-size: 20px; font-weight: 800; }
@@ -63,10 +61,20 @@
     .np-card h2 { margin: 0 0 12px; font-size: 20px; }
     .np-card p { margin: 0 0 18px; font-size: 15px; line-height: 1.65; white-space: pre-line; word-break: keep-all; text-align: left; max-height: 50vh; overflow-y: auto; }
     .np-card button { width: 100%; height: 50px; border: 0; border-radius: 16px; background: #ff7aa2; color: #fff; font: inherit; font-size: 17px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 0 #d9507c; }
-    .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+    .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: clamp(10px, 2.2vh, 22px); }
     .links .admin-link { margin-top: 0; font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
     #pn-btn .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4f6e; }
     #pn-btn .dot[hidden] { display: none; }
+    #push-btn[hidden] { display: none; }
+    #push-btn:disabled { cursor: wait; opacity: .7; }
+    .sw { position: relative; flex: none; width: 38px; height: 22px; margin: -2px -6px -2px 2px; border-radius: 99px; background: #b9c3d4; transition: background .18s ease; }
+    .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); transition: transform .18s ease; }
+    #push-btn[aria-checked="true"] .sw { background: #34c26b; }
+    #push-btn[aria-checked="true"] .sw::after { transform: translateX(16px); }
+    @media (max-width: 440px) {
+      .links { flex-wrap: nowrap; gap: 6px; }
+      .links .admin-link { gap: 4px; padding-left: 10px; padding-right: 10px; font-size: 13px; white-space: nowrap; }
+    }
     .pn-back { position: fixed; inset: 0; z-index: 880; display: flex; align-items: flex-end; justify-content: center; background: rgba(30, 24, 18, 0.55); }
     .pn-sheet { width: min(760px, 100%); height: 92vh; height: 92dvh; display: flex; flex-direction: column; border-radius: 26px 26px 0 0; background: var(--card, #fff); color: inherit; box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25); overflow: hidden; }
     .pn-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
@@ -103,7 +111,28 @@
     .pn-detail .body .pn-img { margin: 6px auto 18px; width: min(100%, 300px); }
     .pn-detail .body .pn-img.small { width: 88px; }
     .pn-detail .body .pn-embed { width: 100%; }
-    .pn-detail .body .pn-embed iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 16px; background: #000; }
+    .pn-detail .body .pn-embed .pn-fs { display: block; margin: 10px auto 0; padding: 8px 18px; border: 1px solid var(--line); border-radius: 99px; background: transparent; color: inherit; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+    .pn-embed .pn-fs-close { display: none; }
+    .pn-detail .body .pn-img.pn-embed.pn-full { position: fixed; inset: 0; z-index: 5000; width: 100% !important; height: 100%; max-width: none; margin: 0 !important; background: #000; }
+    .pn-detail .body .pn-img.pn-embed.pn-full iframe { width: 100%; height: 100%; aspect-ratio: auto !important; border: 0; border-radius: 0; }
+    .pn-detail .body .pn-img.pn-embed.pn-full figcaption, .pn-detail .body .pn-img.pn-embed.pn-full .pn-fs { display: none; }
+    .pn-detail .body .pn-img.pn-embed.pn-full .pn-fs-close { display: block; position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: 10px; z-index: 2; padding: 8px 14px; border: 1px solid #ffffff44; border-radius: 99px; background: #0a0f1ecc; color: #fff; font: 700 13px/1 system-ui, sans-serif; cursor: pointer; }
+    body.pn-fs-lock { overflow: hidden; }
+    .pn-poll { margin: 8px 0 22px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card, rgba(127, 127, 127, 0.06)); }
+    .pn-poll-opts { display: flex; flex-direction: column; gap: 10px; }
+    .pn-poll-btn { min-height: 52px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: inherit; font: inherit; font-weight: 700; font-size: 16px; cursor: pointer; }
+    .pn-poll-btn:hover, .pn-poll-btn:focus-visible { border-color: #6aa7ff; background: rgba(106, 167, 255, 0.12); outline: 0; }
+    .pn-poll-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; font-weight: 700; }
+    .pn-poll-row i { position: absolute; inset: 0 auto 0 0; background: rgba(106, 167, 255, 0.22); transition: width 0.6s ease; z-index: 0; }
+    .pn-poll-row.mine { border-color: #6aa7ff; }
+    .pn-poll-row.mine i { background: rgba(106, 167, 255, 0.4); }
+    .pn-poll-row span, .pn-poll-row b { position: relative; z-index: 1; }
+    .pn-poll-row b { font-weight: 600; font-size: 14px; white-space: nowrap; }
+    .pn-poll-note { margin: 10px 2px 0; font-size: 13px; color: var(--muted); text-align: center; }
+    .pn-count { margin: 8px 0 22px; padding: 18px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card, rgba(127, 127, 127, 0.06)); text-align: center; }
+    .pn-count small { display: block; font-size: 13px; color: var(--muted); }
+    .pn-count b { display: block; margin-top: 6px; font-size: 28px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+    .pn-detail .body .pn-embed iframe { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: 16px; background: #000; }
     @media (min-width: 720px) {
       .pn-detail .body .pn-img.pn-embed { width: min(100%, 900px); margin: 6px auto 18px; }
       .pn-detail .body .pn-embed iframe { aspect-ratio: 16 / 9; }
@@ -135,7 +164,7 @@
     .notice.bottom { margin: 18px 0 0; }
     @media (prefers-color-scheme: dark) { .notice { background: #3a2f12; border-color: #6b5521; color: #ffe7a6; } }
     .foot { margin-top: auto; padding-top: 32px; text-align: center; color: var(--muted); font-size: 12px; }
-    .admin-link { align-self: center; margin-top: 22px; padding: 10px 20px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--muted); text-decoration: none; font-weight: 700; font-size: 14px; }
+    .admin-link { align-self: center; margin-top: clamp(8px, 1.5vh, 22px); padding: clamp(7px, 1.2vh, 10px) 20px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--muted); text-decoration: none; font-weight: 700; font-size: 14px; }
     @media (hover: hover) { .card:hover { box-shadow: 0 14px 34px rgba(40, 80, 140, .18); transform: translateY(-2px); } }
   </style>
 </head>
@@ -143,46 +172,86 @@
   <main class="wrap">
     {% for n in notices_top %}<div class="notice" role="note"><b aria-hidden="true">📢</b><span>{{ n.message }}</span></div>{% endfor %}
     <div class="brand"><i></i>OW 코치</div>
-    <h1>무엇을 하러 오셨나요?</h1>
-    <p class="sub">원하는 서비스를 골라 주세요.</p>
+    <h1>오버워치 2 코칭을 시작해 보세요.</h1>
     <nav class="list">
-      {% for s in services %}
-      <a class="card {{ s.tone }}" href="{{ s.url }}">
-        {% if s.tone == "chat" %}
+      <a class="card chat" href="/chat/">
         <span class="ico faces" aria-hidden="true">
           <img src="{% static 'chat/hero_icons/아나.png' %}" alt="">
           <img src="{% static 'chat/hero_icons/겐지.png' %}" alt="">
           <img src="{% static 'chat/hero_icons/트레이서.png' %}" alt="">
         </span>
-        {% else %}
-        <span class="ico tiles" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="56" height="56">
-            <rect x="6" y="6" width="24" height="24" rx="7" fill="#ff6b8a"/>
-            <rect x="34" y="6" width="24" height="24" rx="7" fill="#ffd23f"/>
-            <rect x="6" y="34" width="24" height="24" rx="7" fill="#4fc98a"/>
-            <rect x="34" y="34" width="24" height="24" rx="7" fill="#5aa9ff"/>
-            <circle cx="18" cy="18" r="3" fill="#fff" opacity=".8"/>
-            <circle cx="46" cy="18" r="3" fill="#fff" opacity=".8"/>
-            <circle cx="18" cy="46" r="3" fill="#fff" opacity=".8"/>
-            <circle cx="46" cy="46" r="3" fill="#fff" opacity=".8"/>
-          </svg>
-        </span>
-        {% endif %}
-        <span class="name">{{ s.name }}</span>
+        <span class="name">오버워치 챗봇</span>
         <span class="arrow" aria-hidden="true">›</span>
       </a>
-      {% endfor %}
     </nav>
     {% for n in notices_bottom %}<div class="notice bottom" role="note"><b aria-hidden="true">📢</b><span>{{ n.message }}</span></div>{% endfor %}
     <div class="links">
       <button type="button" class="admin-link" id="pn-btn" aria-haspopup="dialog">📝 패치 노트<i class="dot" id="pn-dot" hidden></i></button>
-      <a class="admin-link" href="/transfer/">기록 옮기기</a>
+      {% if push_key %}<button type="button" class="admin-link" id="push-btn" data-key="{{ push_key }}" role="switch" aria-checked="false" hidden>🔔 새 소식 알림<span class="sw" aria-hidden="true"></span></button>{% endif %}
     </div>
     {% if is_staff %}
     <a class="admin-link" href="/admin/">⚙ 관리자</a>
     {% endif %}
   </main>
   <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});</script>
+  <script>
+    // 알림 켜기·끄기. 브라우저의 허용 창은 사용자가 버튼을 눌렀을 때만 띄울 수 있다.
+    (function () {
+      var button = document.getElementById("push-btn");
+      if (!button || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+      var ASKED = "owcoach.push.asked";
+      var csrf = function () { var m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/); return m ? m[1] : ""; };
+      var on = false;
+      function server(action, subscription) {
+        var body = subscription.toJSON();
+        body.action = action;
+        try { body.device = window.OwDevice ? window.OwDevice.id() : ""; } catch (e) { body.device = ""; }
+        return fetch("/chat/api/push/", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() }, body: JSON.stringify(body) })
+          .then(function (res) { if (!res.ok) throw new Error(); });
+      }
+      function paint() { button.hidden = false; button.setAttribute("aria-checked", on ? "true" : "false"); }
+      function key() {
+        var text = button.dataset.key.replace(/-/g, "+").replace(/_/g, "/");
+        return Uint8Array.from(atob(text + "===".slice((text.length + 3) % 4)), function (c) { return c.charCodeAt(0); });
+      }
+      function enable() {
+        return Notification.requestPermission().then(function (permission) {
+          if (permission !== "granted") { alert("알림이 막혀 있어요. 브라우저나 휴대폰 설정에서 알림을 허용해 주세요."); return; }
+          return navigator.serviceWorker.ready
+            .then(function (reg) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() }); })
+            .then(function (sub) { return server("enable", sub); })
+            .then(function () { on = true; paint(); });
+        });
+      }
+      function disable() {
+        return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+          if (!sub) { on = false; paint(); return; }
+          return server("disable", sub).then(function () { return sub.unsubscribe(); }).then(function () { on = false; paint(); });
+        });
+      }
+      function failed() { alert("알림 설정을 바꾸지 못했어요. 잠시 뒤에 다시 해 주세요."); }
+      button.addEventListener("click", function () {
+        button.disabled = true;
+        (on ? disable() : enable()).catch(failed).then(function () { button.disabled = false; });
+      });
+
+      navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+        on = !!sub && Notification.permission === "granted";
+        paint();
+        if (on) { server("enable", sub).catch(function () {}); return; }
+        // 휴대폰에서는 처음 한 번 먼저 물어본다. 다른 팝업이 떠 있으면 다음 방문에 묻는다.
+        if (!matchMedia("(pointer: coarse)").matches || Notification.permission !== "default") return;
+        if (localStorage.getItem(ASKED) || document.querySelector(".np-back")) return;
+        localStorage.setItem(ASKED, "1");
+        var back = document.createElement("div");
+        back.className = "np-back";
+        back.innerHTML = '<div class="np-card" role="dialog" aria-modal="true" aria-label="알림 받기"><h2>🔔 알림을 받을까요?</h2><p>새 업데이트와 이벤트를 알려 드려요.\n언제든 아래 스위치로 끌 수 있어요.</p><button type="button">알림 받기</button><a href="#" style="display:block;margin-top:14px;color:#8a8078;font-size:14px">나중에</a></div>';
+        document.body.appendChild(back);
+        back.querySelector("button").addEventListener("click", function () { back.remove(); enable().catch(failed); });
+        back.querySelector("a").addEventListener("click", function (e) { e.preventDefault(); back.remove(); });
+      }).catch(function () {});
+    })();
+  </script>
 {% if notices_popup %}{{ notices_popup|json_script:"notice-popups" }}
 <script>
   (function () {
@@ -235,13 +304,29 @@
       document.body.appendChild(back);
       var main = back.querySelector(".pn-main"), list = back.querySelector(".pn-list"), detail = back.querySelector(".pn-detail"), backBtn = back.querySelector(".back"), title = back.querySelector("h2");
       var wide = function () { return window.matchMedia("(min-width: 720px)").matches; };
+      // 기기의 뒤로 가기: 패치 노트 창이 기록 한 칸(글을 열면 두 칸)을 차지해, 뒤로 가기는 창만 닫거나 목록으로 돌아오고 앱 화면을 떠나지 않는다.
+      var depth = 0;
+      function pushOne() { try { history.pushState({ pn: 1 }, "", location.href); depth += 1; } catch (e) { /* 기록을 못 쌓아도 창은 열린다 */ } }
+      function onPop() {
+        if (depth <= 0) return;
+        depth -= 1;
+        if (main.classList.contains("detail") && !wide() && depth >= 1) showList(); else closeNow();
+      }
+      function closeNow() {
+        window.removeEventListener("popstate", onPop);
+        back.remove();
+        var n = depth; depth = 0;
+        if (n > 0) { try { history.go(-n); } catch (e) { /* 그대로 둔다 */ } }
+      }
+      window.addEventListener("popstate", onPop);
+      pushOne();
       // 패치 노트는 마크다운 일부를 읽는다: # 제목(## 큰 제목, ### 작은 제목), **굵게**, *기울임*, ~~취소선~~, `코드`, [글자](주소), - 목록(번호 목록·들여쓴 하위 목록·들여쓴 이어지는 줄),
       // > 인용, ``` 코드 블록, | 표 |, --- 구분선, ![설명](그림 주소), 빈 줄은 문단 나눔(빈 줄을 더 넣으면 그만큼 간격이 커지고 <br> 한 줄도 간격 하나).
       // 글자를 HTML로 넣지 않고 요소로 만들어 붙인다. 링크·그림 주소는 /로 시작하거나 https://인 것만 받는다.
       var safeUrl = function (u) { return /^\/(?!\/)/.test(u) || /^https:\/\//.test(u); };
       // 같은 사이트의 /static/ 그림 주소 뒤에 버전을 붙인다: 파일을 올리기 전에 열어 본 폰·설치 앱(PWA)이 "없음" 응답을 기억해 두었다가
       // 파일을 올린 뒤에도 그림을 안 보여 주는 일이 있었다(주소가 달라지면 새로 받는다).
-      var PN_IMG_V = "2";
+      var PN_IMG_V = "3";
       function imgSrc(u) { return /^\/static\//.test(u) && u.indexOf("?") < 0 ? u + "?pv=" + PN_IMG_V : u; }
       function inline(el, text) {
         text.split(/(<br\s*\/?>|\*\*[^*]+\*\*|~~[^~]+~~|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\))/i).forEach(function (part) {
@@ -259,13 +344,84 @@
       var LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
       var HEAD_RE = /^(#{1,6})\s+(.*)$/;
       var IMG_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;
+      var POLL_RE = /^\[투표:([A-Za-z0-9_-]{1,40})\]\s*(.+)$/;
+      var COUNT_RE = /^\[카운트다운:(\d{1,9})\]$/;
+      // 카운트다운 한 줄: 서버가 시각 전에는 남은 초만 보낸다(주소는 아직 보내지 않는다). 0이 되면 글을 다시 받아 주소만 남긴다.
+      function countdownBlock(box, secs) {
+        var wrap = document.createElement("div"); wrap.className = "pn-count";
+        var label = document.createElement("small"); label.textContent = "공개까지 남은 시간";
+        var clock = document.createElement("b"); wrap.appendChild(label); wrap.appendChild(clock); box.appendChild(wrap);
+        var end = Date.now() + secs * 1000, timer = 0, tries = 0;
+        function pad(n) { return (n < 10 ? "0" : "") + n; }
+        function tick() {
+          var left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+          var d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+          clock.textContent = (d ? d + "일 " : "") + pad(h) + ":" + pad(m) + ":" + pad(s);
+          if (left > 0) return;
+          clearInterval(timer);
+          // 서버 시각과 어긋나 아직 공개 전이면 몇 초 뒤 다시 시도한다.
+          refreshNotes().then(function (ok) { if (!ok && tries++ < 5) { end = Date.now() + 3000; timer = setInterval(tick, 500); } });
+        }
+        timer = setInterval(tick, 500); tick();
+        return true;
+      }
       function isTableRow(l) { return /\|/.test(l); }
       function isTableSep(l) { return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l); }
       function startsBlock(l, next) {
         var t = l.trim();
-        return /^```/.test(t) || /^-{3,}$/.test(t) || HEAD_RE.test(t) || IMG_RE.test(t) || /^>/.test(t) || LIST_RE.test(l) || /^(<br\s*\/?>\s*)+$/i.test(t) || (isTableRow(l) && next != null && isTableSep(next));
+        return /^```/.test(t) || /^-{3,}$/.test(t) || HEAD_RE.test(t) || IMG_RE.test(t) || POLL_RE.test(t) || COUNT_RE.test(t) || /^>/.test(t) || LIST_RE.test(l) || /^(<br\s*\/?>\s*)+$/i.test(t) || (isTableRow(l) && next != null && isTableSep(next));
       }
       function cells(l) { return l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (c) { return c.trim(); }); }
+      // 투표 한 줄(`[투표:키] 선택1 | 선택2`): 버튼을 한 번 누르면 기기당 한 표가 서버에 저장되고, 투표한 뒤에만 결과가 보인다.
+      function pollBlock(box, key, optionText) {
+        var labels = optionText.split("|").map(function (x) { return x.trim(); }).filter(Boolean);
+        if (labels.length < 2 || labels.length > 4) return false;
+        var wrap = document.createElement("div"); wrap.className = "pn-poll";
+        var list = document.createElement("div"); list.className = "pn-poll-opts";
+        var note = document.createElement("p"); note.className = "pn-poll-note";
+        wrap.appendChild(list); wrap.appendChild(note); box.appendChild(wrap);
+        var csrf = function () { var m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/); return m ? m[1] : ""; };
+        var device = function () { try { return window.OwDevice ? window.OwDevice.id() : ""; } catch (e) { return ""; } };
+        var busy = false;
+        function drawButtons() {
+          list.innerHTML = "";
+          labels.forEach(function (label, idx) {
+            var b = document.createElement("button"); b.type = "button"; b.className = "pn-poll-btn"; b.textContent = label;
+            b.addEventListener("click", function () { vote(idx); });
+            list.appendChild(b);
+          });
+          note.textContent = "하나를 눌러 투표해 주세요. 한 번만 할 수 있어요.";
+        }
+        function drawResult(d) {
+          list.innerHTML = "";
+          var total = d.total || 0;
+          d.options.forEach(function (o, idx) {
+            var pct = total ? Math.round(o.count * 100 / total) : 0;
+            var row = document.createElement("div"); row.className = "pn-poll-row" + (d.mine === idx ? " mine" : "");
+            var bar = document.createElement("i"); bar.style.width = pct + "%";
+            var name = document.createElement("span"); name.textContent = o.label + (d.mine === idx ? " ✔" : "");
+            var num = document.createElement("b"); num.textContent = pct + "% (" + o.count + "표)";
+            row.appendChild(bar); row.appendChild(name); row.appendChild(num); list.appendChild(row);
+          });
+          note.textContent = "투표해 주셔서 감사합니다.";
+        }
+        function call(method, body) {
+          var opt = { method: method, headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() }, credentials: "same-origin" };
+          var url = "/chat/api/patch-poll/";
+          if (method === "POST") opt.body = JSON.stringify(body); else url += "?key=" + encodeURIComponent(key) + "&device=" + encodeURIComponent(device());
+          return fetch(url, opt).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); });
+        }
+        function vote(idx) {
+          if (busy) return; busy = true;
+          call("POST", { key: key, device: device(), option: idx }).then(function (r) {
+            busy = false;
+            if (r.ok && r.data.options) drawResult(r.data); else note.textContent = (r.data && r.data.error) || "잠시 뒤에 다시 해 주세요.";
+          }).catch(function () { busy = false; note.textContent = "인터넷 연결을 확인해 주세요."; });
+        }
+        drawButtons();
+        call("GET").then(function (r) { if (r.ok && r.data.options && r.data.mine !== null && r.data.mine !== undefined) drawResult(r.data); }).catch(function () { /* 결과를 못 불러와도 투표 버튼은 보인다 */ });
+        return true;
+      }
       function renderBody(box, text) {
         var lines = text.split(/\r?\n/).map(function (x) { return x.replace(/\s+$/, ""); });
         var i = 0, blanks = 0;
@@ -287,10 +443,24 @@
           if ((m = t.match(HEAD_RE))) {
             var h = document.createElement(m[1].length <= 2 ? "h3" : "h4"); h.className = m[1].length <= 2 ? "pn-h1" : "pn-h2"; inline(h, m[2]); box.appendChild(h); i += 1; continue;
           }
+          if ((m = t.match(POLL_RE)) && pollBlock(box, m[1], m[2])) { i += 1; continue; }
+          if ((m = t.match(COUNT_RE)) && countdownBlock(box, parseInt(m[1], 10))) { i += 1; continue; }
           if ((m = t.match(IMG_RE)) && /^\/static\/[^?#]+\.html$/.test(m[2])) {
             // 같은 사이트 /static/ 아래 .html은 재생 화면을 본문 안에 넣는다(예고편). 재생 버튼은 그 화면 안에 있다.
             var emb = document.createElement("figure"); emb.className = "pn-img pn-embed";
             var fr = document.createElement("iframe"); fr.src = m[2] + "?pv=" + PN_IMG_V; fr.title = m[1] || "영상"; fr.loading = "lazy"; fr.setAttribute("allow", "autoplay"); fr.setAttribute("sandbox", "allow-scripts allow-same-origin"); emb.appendChild(fr);
+            // "크게 보기": 화면을 꽉 채운 덮개로 연다(브라우저 전체 화면을 쓰지 않아 "뒤로가기를 눌러 전체 화면 종료" 안내가 뜨지 않는다).
+            var fsb = document.createElement("button"); fsb.type = "button"; fsb.className = "pn-fs"; fsb.textContent = "⛶ 크게 보기"; fsb.setAttribute("aria-label", "영상 크게 보기"); emb.appendChild(fsb);
+            var fsx = document.createElement("button"); fsx.type = "button"; fsx.className = "pn-fs-close"; fsx.textContent = "✕ 닫기"; emb.appendChild(fsx);
+            (function (fig) {
+              function leave() {
+                if (!fig.classList.contains("pn-full")) return;
+                fig.classList.remove("pn-full"); document.body.classList.remove("pn-fs-lock");
+                try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) { /* 잠금이 없던 브라우저 */ }
+              }
+              fsb.addEventListener("click", function () { fig.classList.add("pn-full"); document.body.classList.add("pn-fs-lock"); });
+              fsx.addEventListener("click", function () { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); leave(); });
+            })(emb);
             if (m[1]) { var ecap = document.createElement("figcaption"); ecap.textContent = m[1]; emb.appendChild(ecap); }
             box.appendChild(emb); i += 1; continue;
           }
@@ -355,7 +525,20 @@
           box.appendChild(para);
         }
       }
+      var curIdx = -1;
+      // 카운트다운이 끝나면 서버에서 글을 다시 받아(주소가 이제 포함됨) 지금 보는 글만 다시 그린다.
+      function refreshNotes() {
+        return fetch(location.pathname, { cache: "no-store", credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+          var el = new DOMParser().parseFromString(html, "text/html").getElementById("patch-notes");
+          if (!el) return false;
+          var fresh = JSON.parse(el.textContent), old = notes[curIdx], hit = null;
+          fresh.forEach(function (x) { if (old && x.id === old.id) hit = x; });
+          if (!hit || hit.body === old.body) return false;
+          old.body = hit.body; open(curIdx); return true;
+        }).catch(function () { return false; });
+      }
       function open(i) {
+        curIdx = i;
         var n = notes[i];
         list.querySelectorAll(".pn-row").forEach(function (r, k) { r.classList.toggle("on", k === i); });
         detail.innerHTML = "";
@@ -363,6 +546,7 @@
         var d = document.createElement("div"); d.className = "date"; d.textContent = n.date;
         var b = document.createElement("div"); b.className = "body"; renderBody(b, n.body);
         detail.appendChild(h); detail.appendChild(d); detail.appendChild(b); detail.scrollTop = 0;
+        if (!wide() && !main.classList.contains("detail")) pushOne();
         main.classList.add("detail"); backBtn.style.display = wide() ? "none" : "inline";
         title.textContent = wide() ? "패치 노트" : "";
       }
@@ -377,8 +561,8 @@
         list.appendChild(r);
       });
       if (notes.length && wide()) open(0);
-      backBtn.addEventListener("click", showList);
-      var close = function () { back.remove(); };
+      backBtn.addEventListener("click", function () { if (depth >= 2) { try { history.back(); } catch (e) { showList(); } } else showList(); });
+      var close = closeNow;
       back.querySelector(".close").addEventListener("click", close);
       back.addEventListener("click", function (e) { if (e.target === back) close(); });
       try { localStorage.setItem(KEY, String(latest)); } catch (e) {}

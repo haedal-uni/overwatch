@@ -11,3 +11,16 @@ self.addEventListener("fetch", (e) => {
     ))
   );
 });
+
+// 홈 화면 알림: 받은 문장을 제목으로 보여 주고, 누르면 정해진 화면을 연다.
+self.addEventListener("push", (e) => {
+  if (!e.data) return;
+  const data = e.data.json();
+  e.waitUntil(self.registration.showNotification(data.title, { icon: "/pwa/icon-192.png", data: { url: data.url } }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || "/", self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  e.waitUntil(self.clients.openWindow(url.href));
+});

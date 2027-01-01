@@ -34,6 +34,7 @@ from chat.rag.doc_sections import (
     get_hero_position,
     get_hero_target_profile,
     get_hero_teamplay,
+    map_feature_section,
     skill_tag_section,
 )
 from chat.rag.matchup_tables import get_synergy_note, strip_tank_pair_synergy, top_synergy_rows
@@ -385,6 +386,17 @@ def retrieve_docs_node(state: ChatbotGraphState) -> ChatbotGraphState:
                 "query": f"{state['llm_skill_tag']} 태그(원문 직접 조회)",
             })
             logger.info("[SKILL TAG] '%s' 태그 스킬 목록을 검색 결과 맨 앞에 추가", state["llm_skill_tag"])
+
+        # 맵 특징만 말한 질문은 검색이 한 맵의 조각으로 채워져 구조·조합 정보가 빠지므로 문서 원문을 직접 넣는다.
+        if state.get("llm_map_feature"):
+            feature_section = map_feature_section()
+            if feature_section:
+                all_docs.insert(0, {
+                    "content": feature_section,
+                    "metadata": {"H3": "전장 구조 태그·조합 태그·포지션 묶음"},
+                    "query": "맵 특징 질문(원문 직접 조회)",
+                })
+                logger.info("[MAP FEATURE] 전장 구조 태그·조합 태그·포지션 묶음을 검색 결과 맨 앞에 추가")
 
         all_docs = all_docs[:12]
         numbered_docs = [{**doc, "doc_id": idx} for idx, doc in enumerate(all_docs, start=1)]

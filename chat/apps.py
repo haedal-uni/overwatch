@@ -34,6 +34,8 @@ class ChatConfig(AppConfig):
         from chat.domain.intent_rules import set_meta_roster_provider
         from chat.site_settings import meta_roster_size
         set_meta_roster_provider(meta_roster_size)
+        from chat import admin_alerts
+        admin_alerts.connect()
 
         if "test" in os.sys.argv:
             return
