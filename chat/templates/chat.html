@@ -2939,7 +2939,7 @@
     .rec-tile b { font-size: 18px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .rec-tile-ico { width: 26px; height: 26px; border-radius: 8px; object-fit: cover; }
     .rec-sec { font-size: 13px; font-weight: 800; color: var(--muted); margin-top: 4px; }
-    .rec-trend { padding: 12px 14px; border-radius: 16px; background: var(--primary-soft); display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+    .rec-trend { padding: 12px 14px; border-radius: 16px; background: var(--primary-soft); display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.6; word-break: keep-all; }
     .rec-trend .rec-sec { margin: 0 0 2px; }
     .rec-heroes, .rec-list { display: flex; flex-direction: column; gap: 6px; }
     .rec-hero, .rec-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--card-solid); }
@@ -2957,6 +2957,31 @@
     .rec-btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
     /* 승패 기록 */
     .rec-wrap { display: flex; flex-direction: column; }
+    /* 한 판 분석 카드(match_insight.js) */
+    .mi-card { display: flex; flex-direction: column; gap: 14px; word-break: keep-all; }
+    .mi-head { display: flex; align-items: center; gap: 10px; }
+    .mi-head > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .mi-head b { font-size: 16px; line-height: 1.4; }
+    .mi-head em { font-style: normal; font-size: 13px; color: var(--primary); }
+    .mi-head span { font-size: 13px; color: var(--muted); }
+    .mi-face { width: 46px; height: 46px; border-radius: 14px; object-fit: cover; flex: none; background: var(--soft); }
+    .mi-point { display: flex; align-items: flex-start; gap: 10px; }
+    .mi-point > span { flex: none; width: 60px; padding: 3px 0; border-radius: 8px; text-align: center; font-size: 11.5px; font-weight: 800; line-height: 1.4; }
+    .mi-point.good > span { background: var(--primary-soft); color: var(--primary); }
+    .mi-point.bad > span { background: var(--tint-orange-bg); color: var(--tint-orange); }
+    .mi-point > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .mi-point b { font-size: 14px; line-height: 1.5; }
+    .mi-point small { font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .mi-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+    .mi-tip { padding: 12px; border-radius: 14px; background: var(--tint-green-bg); display: flex; flex-direction: column; gap: 4px; }
+    .mi-tip small { font-size: 12px; font-weight: 800; color: var(--tint-green); }
+    .mi-tip b { font-size: 14px; letter-spacing: -.03em; line-height: 1.5; }
+    .mi-watch > small { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+    .mi-watch > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .mi-watch button { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 4px 8px 4px 5px; letter-spacing: -.03em; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--card-solid); color: var(--text); font-size: 13px; font-weight: 800; cursor: pointer; }
+    .mi-watch i { font-style: normal; font-size: 11.5px; color: var(--primary); }
+    .mi-watch-face { width: 30px; height: 30px; border-radius: 10px; object-fit: cover; }
+    .scoreboard-fold.after { margin: 12px 0 0; }
     .rec-ask { margin-top: 12px; padding: 12px; border-radius: 16px; border: 2px solid var(--line-strong); background: var(--soft); display: flex; flex-direction: column; gap: 4px; }
     .rec-ask b { font-size: 15px; }
     .rec-ask > span { font-size: 12.5px; color: var(--muted); word-break: keep-all; }
@@ -2984,23 +3009,35 @@
     .rec-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--soft); }
     .rec-tabs button { height: 36px; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 700; font-size: 13px; cursor: pointer; }
     .rec-tabs button.on { background: var(--card-solid); color: var(--primary); font-weight: 800; box-shadow: 0 2px 6px rgba(33, 74, 132, .12); }
-    .rec-legend { display: flex; gap: 14px; font-size: 13px; font-weight: 600; }
-    .rec-legend span { display: flex; align-items: center; gap: 6px; }
-    .rec-legend i, .rec-metric i { display: block; border-radius: 5px; }
-    .rec-legend i { width: 14px; height: 14px; }
-    .rec-legend i.w, .rec-metric i.w { background: var(--primary); }
-    .rec-legend i.l, .rec-metric i.l { background: #f59e0b; }
     .rec-top { background: var(--tint-orange-bg); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
     .rec-top small { font-size: 12px; font-weight: 800; color: var(--tint-orange); }
     .rec-top b { font-size: 17px; line-height: 1.5; white-space: pre-line; word-break: keep-all; }
-    .rec-top span { font-size: 12px; color: var(--muted); }
-    .rec-metric { display: flex; flex-direction: column; gap: 3px; }
-    .rec-metric-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 3px; }
-    .rec-metric-head em { font-style: normal; color: var(--muted); white-space: nowrap; }
-    .rec-metric i { height: 10px; }
-    .rec-metric.diff { position: relative; }
-    .rec-metric.diff::after { content: ""; position: absolute; left: 50%; top: 24px; bottom: 16px; width: 2px; background: var(--line-strong); }
-    .rec-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .rec-top p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; white-space: pre-line; word-break: keep-all; }
+    .rec-goal { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--card-solid); font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+    .rec-goal small { flex: none; }
+    .rec-top.good { background: var(--tint-green-bg); }
+    .rec-top.good small { color: var(--tint-green); }
+    .rec-ask-go { flex: none; align-self: center; min-height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--card-solid); color: var(--primary); font-weight: 800; font-size: 13.5px; cursor: pointer; }
+    .rec-top .rec-ask-go { align-self: flex-start; margin-top: 8px; min-height: 44px; }
+    .rec-body[data-view="analysis"] .rec-hero-main span { white-space: normal; word-break: keep-all; line-height: 1.5; }
+    .rec-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .rec-tags i { font-style: normal; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 8px; }
+    .rec-tags .g { background: var(--primary-soft); color: var(--primary); }
+    .rec-tags .b { background: var(--tint-orange-bg); color: var(--tint-orange); }
+    .rec-vs p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; white-space: pre-line; word-break: keep-all; }
+    .rec-vs .rec-goal { background: var(--soft); }
+    .rec-vs { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; background: var(--card-solid); }
+    .rec-vs small { font-size: 12.5px; color: var(--muted); }
+    .rec-vs b { font-size: 15.5px; word-break: keep-all; margin-bottom: 2px; }
+    .rec-vs-row { display: flex; align-items: center; gap: 10px; font-size: 14px; min-height: 26px; }
+    .rec-vs-tag { flex: none; width: 56px; padding: 3px 0; border-radius: 8px; text-align: center; font-size: 12px; font-weight: 800; }
+    .rec-vs-tag.w { background: var(--primary-soft); color: var(--primary); }
+    .rec-vs-tag.l { background: var(--tint-orange-bg); color: var(--tint-orange); }
+    .rec-vs-bar { flex: 1; min-width: 0; }
+    .rec-vs-bar i { display: block; height: 12px; border-radius: 6px; }
+    .rec-vs-bar i.w { background: var(--primary); }
+    .rec-vs-bar i.l { background: #f59e0b; }
+    .rec-vs-row em { flex: none; min-width: 52px; text-align: right; font-style: normal; font-weight: 800; }
     .rec-locked { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 40px 8px; }
     .rec-locked b { font-size: 18px; line-height: 1.5; white-space: pre-line; }
     .rec-locked span { font-size: 14px; color: var(--muted); }
@@ -3632,6 +3669,7 @@
   </div>
 
   <script src="{% static 'chat/voice_input.js' %}"></script>
+  <script src="{% static 'chat/match_insight.js' %}"></script>
   <script src="{% static 'chat/my_records.js' %}"></script>
   <script src="{% static 'chat/batch_upload.js' %}?v=desktop-width"></script>
   <script src="{% static 'chat/sync.js' %}"></script>
@@ -3689,7 +3727,7 @@
     // 새 대화를 시작하면 이 첫 화면을 그대로 다시 그린다.
     const WELCOME_HTML = $('welcome').outerHTML;
     const HERO_ICON_BASE = '{% static "chat/hero_icons/" %}';
-    window.MatchRecords?.init({ iconBase: HERO_ICON_BASE, escapeHtml: (t) => escapeHtml(t) });
+    window.MatchRecords?.init({ iconBase: HERO_ICON_BASE, escapeHtml: (t) => escapeHtml(t), ask: (q) => sendFromPanel('records')(q) });
     window.HeroAsk?.init({
       iconBase: HERO_ICON_BASE,
       escapeHtml: (t) => escapeHtml(t),
@@ -4001,7 +4039,7 @@
         retryBoard = text ? { file, board, at: reuse ? retryBoard.at : Date.now() } : null;
         if (!text) {
           removeTyping();
-          addMessage('ai', formatScoreboardResult(board), { turnId: board.turn_id, match: board.match, matchId: board.turn_id });
+          addMessage('ai', formatScoreboardResult(board), { turnId: board.turn_id, match: board.match, matchId: board.turn_id, insight: board.insight });
           return;
         }
         const body = buildRequestBody(text);
@@ -4532,7 +4570,8 @@
       const wrap = document.createElement('div'); wrap.className = 'bubble-wrap';
       const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = `${role === 'user' ? '나' : '코치 AI'} · ${timeText()}`;
       const bubble = document.createElement('div'); bubble.className = 'bubble';
-      bubble.innerHTML = options.deathTip ? '' : role === 'ai' ? simpleMarkdown(text) : `<p>${escapeHtml(text)}</p>`;
+      const insight = role === 'ai' && window.MatchInsight ? options.insight : null;
+      bubble.innerHTML = options.deathTip || insight ? '' : role === 'ai' ? simpleMarkdown(text) : `<p>${escapeHtml(text)}</p>`;
       if (options.deathTip && window.DeathBtn) bubble.appendChild(DeathBtn.buildCard(options.deathTip));
       if (role === 'user') {
         const badges = [];
@@ -4545,6 +4584,12 @@
           const fold = document.createElement('details'); fold.className = 'scoreboard-fold';
           fold.innerHTML = `<summary>이번 판 스탯표 보기</summary><div class="fold-body">${simpleMarkdown(options.scoreboardTable)}</div>`;
           bubble.prepend(fold);
+        }
+        if (insight) {
+          bubble.appendChild(MatchInsight.build(insight, {
+            iconBase: HERO_ICON_BASE, escapeHtml,
+            onAsk: (q) => { if (state.busy) return; input.value = q; autoResize(); setSource('match_insight'); sendMessage(); },
+          }));
         }
         if (options.matchupCard) {
           const card = buildMatchupCard(options.matchupCard);
@@ -4559,6 +4604,11 @@
           const bar = MatchRecords.actionBar(options.match, options.matchId);
           if (bar) bubble.appendChild(bar);
         }
+        if (insight) {
+          const fold = document.createElement('details'); fold.className = 'scoreboard-fold after';
+          fold.innerHTML = `<summary>팀 피드백과 전체 스탯표 보기</summary><div class="fold-body">${simpleMarkdown(text.replace(/^📋[^\n]*\n+/, ''))}</div>`;
+          bubble.appendChild(fold);
+        }
         const buttons = buildResponseButtons(options);
         if (buttons) bubble.appendChild(buttons);
         if (options.turnId) bubble.appendChild(buildFeedbackUI(options.turnId));
@@ -4567,15 +4617,16 @@
       if (role === 'user' && options.heroes && window.HeroAsk) bubble.insertAdjacentHTML('beforebegin', HeroAsk.bubbleFaces(options.heroes));
       row.appendChild(avatar); row.appendChild(wrap);
       messages.appendChild(row);
-      if (role === 'ai') revealAiMessage(row); else messages.scrollTop = messages.scrollHeight;
+      if (role === 'ai') revealAiMessage(row, Boolean(insight)); else messages.scrollTop = messages.scrollHeight;
     }
     // 긴 답변은 맨 아래로 바로 점프하지 않고, 위부터 보여준 뒤 아래로 스크롤한다.
     function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-    async function revealAiMessage(row) {
-      const topTarget = Math.max(0, row.offsetTop - 14);
+    async function revealAiMessage(row, stayAtTop = false) {
+      const topTarget = Math.max(0, messages.scrollTop + row.getBoundingClientRect().top - messages.getBoundingClientRect().top - 14);
       const isTall = row.offsetHeight > messages.clientHeight * 0.7;
       if (isTall) {
         messages.scrollTo({ top: topTarget, behavior: 'smooth' });
+        if (stayAtTop) return; // 한 판 분석 카드는 맨 위가 핵심이라 내려가지 않는다.
         await sleep(1300);
         messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
       } else {

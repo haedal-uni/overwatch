@@ -40,10 +40,10 @@
         .save-modal.bt-upload-choice .save-modal-header { margin-bottom: 20px; }
       }
       .bt-choice { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
-      .bt-choice button { text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--soft); color: var(--text); cursor: pointer; font: inherit; }
+      .bt-choice button { text-align: left; padding: 14px 12px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--soft); color: var(--text); cursor: pointer; font: inherit; }
       .bt-choice button:hover { border-color: var(--primary); }
       .bt-choice b { display: block; font-size: 15px; margin-bottom: 2px; }
-      .bt-choice span { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+      .bt-choice span { font-size: 12.5px; letter-spacing: -.03em; word-break: keep-all; color: var(--muted); line-height: 1.6; }
       .bt-results { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 12px; }
       .bt-results button { padding: 14px 4px; border-radius: 12px; border: 2px solid var(--line-strong); background: var(--soft); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
       .bt-results button.on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }

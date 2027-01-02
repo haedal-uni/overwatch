@@ -1,7 +1,7 @@
 // 스탯창 분석 결과로 만드는 "결과 카드"(이미지로 저장·공유)와 "내 기록"(이 브라우저에만 쌓이는 판 기록).
 // 서버에는 아무것도 저장하지 않는다. 기록은 localStorage에만 있어 브라우저 데이터를 지우거나 기기를 바꾸면 사라진다.
 // 판마다 승패(result)를 남길 수 있다(티어는 받지 않는다: 친구와 파티로 한 판은 내 티어와 다른 판이 잡힌다).
-// 승패를 남긴 판이 모이면 "이긴 판 vs 진 판"에서 같은 판 안 상대와 비교한 값으로 차이를 보여 준다.
+// "여러 판 분석"은 판마다 서버가 매긴 판정(match.play)과 승패를 세어 반복되는 점을 보여 준다.
 (function () {
   "use strict";
 
@@ -9,11 +9,12 @@
   const MAX_RECORDS = 100;
   const ROLE_LABELS = { tank: "탱커", damage: "딜러", support: "힐러" };
   const RESULT_LABELS = { win: "승리", loss: "패배", draw: "무승부" };
-  // 이긴 판 vs 진 판을 여는 기준: 승패가 갈린 판 10판, 그중 이긴 판·진 판 각각 3판 이상.
+  // 이긴 판과 진 판의 죽은 횟수를 비교하는 기준: 승패가 갈린 판 10판, 그중 이긴 판·진 판 각각 3판 이상.
   const COMPARE_MIN = 10;
   const COMPARE_MIN_EACH = 3;
   let iconBase = "";
   let escapeHtml = (s) => String(s);
+  let ask = null;
 
   // ---------- 저장 ----------
   function load() {
@@ -280,15 +281,15 @@
   // 분석 결과 말풍선에 붙이는 승패 칸과 버튼
   function resultBoxHtml(record) {
     if (!record.result) {
-      return '<div class="rec-ask"><b>이번 판 결과는?</b><span>눌러 두면 이긴 판과 진 판을 비교해 드려요</span>' +
+      return '<div class="rec-ask"><b>이번 판 결과는?</b><span>눌러 두면 자주 진 상대를 찾아 드려요</span>' +
         '<div class="rec-ask-btns"><button type="button" class="win" data-rec-result="win">이겼어요</button>' +
         '<button type="button" class="loss" data-rec-result="loss">졌어요</button>' +
         '<button type="button" class="draw" data-rec-result="draw">무승부</button></div></div>';
     }
     const decided = load().filter((r) => r.result === "win" || r.result === "loss").length;
-    const note = decided >= COMPARE_MIN
-      ? "승패를 기록한 판: " + decided + "판\n'내 기록'에서 이긴 판과 진 판을 비교해 보세요"
-      : "승패를 기록한 판: " + decided + "판\n" + COMPARE_MIN + "판이 모이면 이긴 판과 진 판을 비교해 드려요";
+    const note = "승패를 기록한 판: " + decided + "판\n" + (decided >= COMPARE_MIN
+      ? "'내 기록'에서 여러 판 분석을 확인해 보세요"
+      : COMPARE_MIN + "판이 모이면 이긴 판과 진 판도 비교해 드려요");
     return '<div class="rec-saved ' + record.result + '"><span>' + RESULT_LABELS[record.result] + "로 기록했어요</span>" +
       '<button type="button" data-rec-result="">바꾸기</button></div><div class="rec-saved-note">' + escapeHtml(note) + "</div>";
   }
@@ -357,7 +358,7 @@
       tile("평균 순위", ranked.length ? fmt1(avg(ranked.map((r) => r.match.self_rank))) + "위" : "-") +
       tile("평균 K / D / A", mine.length ? fmt1(sum("kills")) + " / " + fmt1(sum("deaths")) + " / " + fmt1(sum("assists")) : "-") +
       tile("많이 한 영웅", topHero ? heroImg(topHero, "rec-tile-ico") + escapeHtml(topHero) : "-") + "</div>" +
-      '<button type="button" class="rec-compare-btn" data-rec-view="compare">이긴 판 vs 진 판 비교<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path d="M7 3 L13 9 L7 15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
+      '<button type="button" class="rec-compare-btn" data-rec-view="analysis">여러 판 분석 보기<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path d="M7 3 L13 9 L7 15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
 
     // 최근 5판과 그 전을 비교한다(내 줄을 인식한 판만).
     if (ranked.length >= 6) {
@@ -367,9 +368,11 @@
       const rB = avg(before.map((r) => r.match.self_rank));
       const dA = avg(recent.map((r) => selfOf(r.match).deaths).filter((v) => v != null));
       const dB = avg(before.map((r) => selfOf(r.match).deaths).filter((v) => v != null));
+      // 화면에 적히는 값으로 비교한다(같은 값인데 올랐다고 하지 않게).
+      const change = (now, old, less, more) => (Number(fmt1(now)) < Number(fmt1(old)) ? less : Number(fmt1(now)) > Number(fmt1(old)) ? more : " 비슷해요");
       const lines = [];
-      if (rA != null && rB != null) lines.push("평균 순위 " + fmt1(rB) + "위 → <b>" + fmt1(rA) + "위</b>" + (rA < rB ? " 올랐어요" : rA > rB ? " 내려갔어요" : ""));
-      if (dA != null && dB != null) lines.push("평균 데스 " + fmt1(dB) + " → <b>" + fmt1(dA) + "</b>" + (dA < dB ? " 줄었어요" : dA > dB ? " 늘었어요" : ""));
+      if (rA != null && rB != null) lines.push("평균 순위 " + fmt1(rB) + "위 → <b>" + fmt1(rA) + "위</b>" + change(rA, rB, " 올랐어요", " 내려갔어요"));
+      if (dA != null && dB != null) lines.push("평균 데스 " + fmt1(dB) + " → <b>" + fmt1(dA) + "</b>" + change(dA, dB, " 줄었어요", " 늘었어요"));
       if (lines.length) html += '<div class="rec-trend"><div class="rec-sec">최근 5판 vs 그 전</div>' + lines.map((l) => "<div>" + l + "</div>").join("") + "</div>";
     }
 
@@ -377,7 +380,7 @@
     html += '<div class="rec-trend"><div class="rec-sec">챗봇 추천에 반영돼요</div><div>' + (mains.length
       ? "자주 한 영웅(<b>" + mains.map((m) => escapeHtml(m.hero)).join(", ") + "</b>)과 운용이 비슷한 영웅을 먼저 추천해요."
       : "같은 영웅을 2판 이상 하면, 챗봇이 그 영웅과 운용이 비슷한 영웅을 먼저 추천해요.") +
-      " 기록이 쌓일수록 정확해져요.</div></div>";
+      "</div><div>기록이 쌓일수록 정확해져요.</div></div>";
 
     const heroes = Object.keys(heroCount).sort((a, b) => heroCount[b] - heroCount[a]);
     if (heroes.length) {
@@ -407,58 +410,193 @@
     return html;
   }
 
-  // 판 하나에서 뽑는 비교 지표. 같은 판 안 상대와 비교한 값이라 티어 차이의 영향을 덜 받는다.
-  const sumOf = (rows, key, role) => (rows || []).filter((p) => !role || p.role === role).reduce((a, p) => a + (Number(p[key]) || 0), 0);
-  const METRICS = [
-    { key: "deaths", label: () => "내 죽음", value: (m, me) => me.deaths,
-      say: (w, l) => (l > w ? "진 판에서 내가\n평균 " + fmt1(l - w) + "번 더 죽었어요" : "이긴 판에서 내가\n평균 " + fmt1(w - l) + "번 더 죽었어요") },
-    { key: "tank", diff: true, label: () => "우리 탱커 − 상대 탱커 죽음", value: (m) => sumOf(m.ally, "deaths", "tank") - sumOf(m.enemy, "deaths", "tank"),
-      say: (w, l) => (l > w ? "진 판에서 우리 탱커가\n상대 탱커보다 평균 " + fmt1(l) + "번 더 죽었어요" : "이긴 판에서 우리 탱커가\n상대 탱커보다 평균 " + fmt1(w) + "번 더 죽었어요") },
-    { key: "share", label: (role) => (role === "support" ? "우리팀 치유 중 내 몫" : role ? "우리팀 피해 중 내 몫" : "우리팀 피해·치유 중 내 몫"),
-      value: (m, me) => { const k = me.role === "support" ? "healing" : "damage"; const t = sumOf(m.ally, k); return t ? (Number(me[k]) || 0) / t * 100 : null; },
-      unit: "%", say: (w, l) => (l < w ? "진 판에서 우리팀 안 내 몫이\n평균 " + fmt1(w - l) + "%p 적었어요" : "진 판에서 우리팀 안 내 몫이\n평균 " + fmt1(l - w) + "%p 많았어요") },
-    { key: "team", diff: true, label: () => "우리팀 − 상대팀 죽음", value: (m) => sumOf(m.ally, "deaths") - sumOf(m.enemy, "deaths"),
-      say: (w, l) => "진 판에서 우리팀이\n상대팀보다 평균 " + fmt1(l) + "번 더 죽었어요" },
-  ];
-  // 차이 지표는 부호를 붙이고, 개수·비율은 그대로 쓴다.
-  const shown = (mt, v) => (v == null ? "-" : mt.unit === "%" ? fmt1(v) + "%" : (mt.diff && v > 0 ? "+" : "") + fmt1(v));
+  // ---------- 여러 판 분석 ----------
+  const ANALYSIS_MIN = 5; // 이보다 적으면 분석하지 않는다. 상대·영웅별 성적도 같은 수를 쓴다.
+  const RECENT = 10;      // 반복되는 점은 최근 판에서만 센다.
+  const REPEAT_MIN = 3;   // 이만큼 반복돼야 말한다.
+  const FOE_GAP = 0.1;    // 평소 지는 비율보다 이만큼은 더 져야 "자주 진 상대"다.
+  // 판정 코드(chat/domain/match_insight.py) → [문장, 짧은 이름, 물어볼 말]
+  const BAD = {
+    deaths: ["많이 죽었어요", "많이 죽음", "자꾸 죽어. 어떻게 살아남아야 해?"],
+    both: ["피해와 처치가 적었어요", "피해·처치 적음", "피해도 처치도 적어. 어떻게 플레이해야 해?"],
+    kills: ["처치에 덜 참여했어요", "처치 적음", "처치를 더 하려면 어떻게 플레이해야 해?"],
+    damage: ["피해가 적었어요", "피해 적음", "피해를 더 주려면 어떻게 플레이해야 해?"],
+    healing: ["치유가 적었어요", "치유 적음", "치유량을 늘리려면 어떻게 플레이해야 해?"],
+    support_damage: ["공격을 덜 했어요", "공격 적음", "치유하면서 공격도 하려면 어떻게 플레이해야 해?"],
+    shield: ["공격을 거의 하지 않았어요", "공격 거의 안 함", "방벽만 들게 돼. 공격은 언제 해야 해?"],
+  };
+  const GOOD = {
+    kills: ["처치에 잘 참여했어요", "처치 참여"],
+    damage: ["피해량이 높았어요", "피해"],
+    healing: ["치유량이 높았어요", "치유"],
+    support_damage: ["공격도 잘 도왔어요", "공격 도움"],
+    deaths: ["잘 살아남았어요", "잘 살아남음"],
+  };
+  const heroOf = (r) => selfOf(r.match).hero;
+  const knownHero = (h) => !!h && !/^미확인|unknown/i.test(h);
+  const isWin = (r) => r.result === "win";
+  const deathsValue = (r) => { const v = selfOf(r.match).deaths; return v == null ? null : Number(v); };
   const sd = (arr) => { const a = avg(arr); return a == null ? 0 : Math.sqrt(avg(arr.map((x) => (x - a) * (x - a)))); };
+  // 이긴 판·진 판 평균 차이가 판마다 흔들리는 폭(표준편차)의 절반보다 작으면 "비슷하다"고 말한다.
+  const CLEAR_GAP = 0.5;
+  const euro = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; if (c < 0 || c > 11171) return "로"; return c % 28 && c % 28 !== 8 ? "으로" : "로"; };
+  const eulReul = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c <= 11171 && c % 28 ? "을" : "를"; };
 
-  function compareHtml(role) {
+  // 판정이 없는 옛 기록만 서버에서 다시 판정받는다(AI를 쓰지 않고, 서버에 저장하지 않는다).
+  async function fillPlay() {
+    const missing = load().filter((r) => r.match && !r.match.play && selfOf(r.match));
+    if (!missing.length) return false;
+    const pick = (p) => ({ hero: p.hero, role: p.role, kills: p.kills, deaths: p.deaths, assists: p.assists, damage: p.damage, healing: p.healing, mitigation: p.mitigation, is_self: !!p.is_self });
+    const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+    try {
+      const res = await fetch("/chat/api/match-play/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": m ? decodeURIComponent(m[1]) : "" },
+        body: JSON.stringify({ matches: missing.map((r) => ({ ally: (r.match.ally || []).map(pick), enemy: (r.match.enemy || []).map(pick) })) }),
+      });
+      if (!res.ok) return false;
+      const plays = (await res.json()).plays || [];
+      const byId = {};
+      missing.forEach((r, i) => { if (plays[i]) byId[r.id] = plays[i]; });
+      const list = load();
+      list.forEach((r) => { if (byId[r.id]) r.match.play = byId[r.id]; });
+      store(list);
+      return Object.keys(byId).length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 가장 많이 반복된 판정 하나. { code, games }
+  function repeated(games, kind, labels) {
+    const by = {};
+    games.forEach((r) => ((r.match.play || {})[kind] || []).forEach((c) => { if (labels[c]) (by[c] = by[c] || []).push(r); }));
+    // 좋았다 나빴다 하는 지표는 한쪽으로 말하지 않는다(반대 판정이 절반을 넘으면 뺀다).
+    const other = kind === "good" ? "bad" : "good";
+    const against = (code) => games.filter((r) => ((r.match.play || {})[other] || []).some((c) =>
+      c === code || (c === "both" && (code === "kills" || code === "damage")) || (code === "both" && (c === "kills" || c === "damage")))).length;
+    const code = Object.keys(by).filter((c) => by[c].length >= REPEAT_MIN && against(c) * 2 <= by[c].length)
+      .sort((a, b) => by[b].length - by[a].length)[0];
+    return code ? { code, games: by[code] } : null;
+  }
+
+  function mostPlayed(games) {
+    const count = {};
+    games.forEach((r) => { count[heroOf(r)] = (count[heroOf(r)] || 0) + 1; });
+    return Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+  }
+
+  const askBtn = (question, label) => '<button type="button" class="rec-ask-go" data-rec-ask="' + escapeHtml(question) + '">' + label + "</button>";
+
+  // "6번 이하로 죽은 판은 8판 중 7판 승리"처럼 실제 판 수로 보여 줄 기준. 이긴 판과 진 판 평균의 가운데에서 나눈다.
+  function deathLine(games, w, l) {
+    const limit = Math.ceil((w + l) / 2) - 1;
+    const few = games.filter((r) => deathsValue(r) <= limit);
+    const many = games.filter((r) => deathsValue(r) > limit);
+    if (limit < 1 || !few.length || !many.length) return null;
+    const wins = (list) => list.filter(isWin).length;
+    if (wins(few) / few.length <= wins(many) / many.length) return null;
+    return { limit, few: few.length, fewWin: wins(few), many: many.length, manyWin: wins(many) };
+  }
+
+  function repeatHtml(games, decided) {
+    const recent = games.filter((r) => r.match.play && r.match.play.bad).slice(0, RECENT);
+    if (recent.length < ANALYSIS_MIN) return "";
+    const bad = repeated(recent, "bad", BAD);
+    const good = repeated(recent, "good", GOOD);
+    const times = (x) => recent.length + "판 중 " + x.games.length + "판에서 ";
+    const label = (name) => "<small>" + name + " (최근 " + recent.length + "판)</small>";
+    let html = "";
+    if (bad) {
+      html += '<div class="rec-top">' + label("가장 먼저 고칠 것") + "<b>" + times(bad) + BAD[bad.code][0] + "</b>" +
+        askBtn("나는 " + mostPlayed(bad.games) + "인데 " + BAD[bad.code][2], "고치는 법 물어보기") + "</div>";
+    } else if (deathStat(decided).line) {
+      html += '<div class="rec-top"><small>가장 먼저 고칠 것</small><b>진 판에서 유독 많이 죽었어요</b>' +
+        askBtn("나는 " + mostPlayed(decided.filter((r) => !isWin(r))) + "인데 " + BAD.deaths[2], "고치는 법 물어보기") + "</div>";
+    } else {
+      html += '<div class="rec-top good"><small>최근 ' + recent.length + "판</small><b>자주 반복된 아쉬운 점은 없어요</b></div>";
+    }
+    if (good) html += '<div class="rec-top good">' + label("잘하고 있는 것") + "<b>" + times(good) + GOOD[good.code][0] + "</b></div>";
+    return html;
+  }
+
+  // 이긴 판과 진 판의 죽은 횟수 비교. 판이 모자라면 w가 null이다.
+  function deathStat(decided) {
+    const games = decided.filter((r) => deathsValue(r) != null);
+    const wins = games.filter(isWin);
+    const losses = games.filter((r) => !isWin(r));
+    const stat = { games, wins, losses, w: null, l: null, clear: false, line: null };
+    if (games.length < COMPARE_MIN || wins.length < COMPARE_MIN_EACH || losses.length < COMPARE_MIN_EACH) return stat;
+    // 화면에 적는 값과 차이가 어긋나지 않게 먼저 반올림한다.
+    stat.w = Number(fmt1(avg(wins.map(deathsValue))));
+    stat.l = Number(fmt1(avg(losses.map(deathsValue))));
+    stat.clear = Math.abs(stat.l - stat.w) / (sd(games.map(deathsValue)) || 1) >= CLEAR_GAP;
+    stat.line = stat.clear && stat.l > stat.w ? deathLine(games, stat.w, stat.l) : null;
+    return stat;
+  }
+
+  function deathHtml(decided) {
+    const { games, wins, losses, w, l, clear, line } = deathStat(decided);
+    if (w == null) {
+      return '<p class="rec-note">승패를 남긴 판이 ' + COMPARE_MIN + "판 모이면 비교해 드려요\n지금 " + games.length + "판 (이긴 판 " + wins.length + " · 진 판 " + losses.length + "), 각각 " + COMPARE_MIN_EACH + "판 이상 필요해요</p>";
+    }
+    const say = !clear ? "이긴 판과 진 판이 비슷해요" : (l > w ? "진 판에서 " : "이긴 판에서 ") + fmt1(Math.abs(l - w)) + "번 더 죽었어요";
+    const max = Math.max(w, l) || 1;
+    const row = (cls, name, v) => '<div class="rec-vs-row"><span class="rec-vs-tag ' + cls + '">' + name + '</span><span class="rec-vs-bar"><i class="' + cls + '" style="width:' + Math.max(2, v / max * 100) + '%"></i></span><em>' + fmt1(v) + "번</em></div>";
+    return '<div class="rec-vs"><small>한 판 평균</small><b>' + say + "</b>" + row("w", "이긴 판", w) + row("l", "진 판", l) +
+      (line ? "<p>" + line.limit + "번 이하로 죽은 " + line.few + "판 중 " + line.fewWin + "판 승리\n" + (line.limit + 1) + "번 이상 죽은 " + line.many + "판 중 " + line.manyWin + "판 승리</p>" +
+        '<div class="rec-goal"><small>다음 판 목표</small>' + line.limit + "번 이하로 죽기</div>" : "") + "</div>";
+  }
+
+  function foesHtml(decided) {
+    if (decided.length < ANALYSIS_MIN) return '<p class="rec-note">승패를 남긴 판이 ' + ANALYSIS_MIN + "판 모이면 찾아 드려요 (지금 " + decided.length + "판)</p>";
+    const usual = decided.filter((r) => !isWin(r)).length / decided.length;
+    const by = {};
+    decided.forEach((r) => new Set((r.match.enemy || []).map((p) => p.hero).filter(knownHero)).forEach((h) => (by[h] = by[h] || []).push(r)));
+    const met = Object.keys(by).filter((h) => by[h].length >= ANALYSIS_MIN);
+    const foes = met.map((h) => ({ hero: h, games: by[h], loss: by[h].filter((r) => !isWin(r)).length }))
+      .filter((f) => f.loss / f.games.length >= Math.max(0.5, usual + FOE_GAP))
+      .sort((a, b) => b.loss / b.games.length - a.loss / a.games.length || b.games.length - a.games.length).slice(0, 3);
+    if (!foes.length) {
+      return '<p class="rec-note">' + (met.length ? ANALYSIS_MIN + "판 이상 만난 상대 중\n유독 자주 진 상대는 없어요" : "같은 상대를 " + ANALYSIS_MIN + "판 이상 만나면 찾아 드려요") + "</p>";
+    }
+    return '<div class="rec-heroes">' + foes.map((f) => {
+      const me = mostPlayed(f.games);
+      return '<div class="rec-hero">' + heroImg(f.hero, "rec-hero-ico") + '<div class="rec-hero-main"><b>' + escapeHtml(f.hero) + "</b><span>" + f.games.length + "판 중 " + f.loss + "판 패배</span></div>" +
+        askBtn(me + euro(me) + " 플레이하는데 상대 " + f.hero + eulReul(f.hero) + " 어떻게 상대해야 할까? 스킬 활용법 위주로 알려줘", "상대하는 법") + "</div>";
+    }).join("") + '</div><div class="rec-hint">내 평소 성적: ' + decided.length + "판 중 " + decided.filter((r) => !isWin(r)).length + "판 패배</div>";
+  }
+
+  function heroesHtml(games) {
+    const by = {};
+    games.forEach((r) => (by[heroOf(r)] = by[heroOf(r)] || []).push(r));
+    const heroes = Object.keys(by).filter((h) => by[h].length >= ANALYSIS_MIN).sort((a, b) => by[b].length - by[a].length);
+    if (!heroes.length) return '<p class="rec-note">한 영웅을 ' + ANALYSIS_MIN + "판 이상 하면 보여 드려요</p>";
+    return '<div class="rec-heroes">' + heroes.map((h) => {
+      const list = by[h];
+      const count = (res) => list.filter((r) => r.result === res).length;
+      const score = count("win") + count("loss") ? " · " + count("win") + "승 " + count("loss") + "패" : "";
+      const tag = (x, labels, cls) => x ? '<i class="' + cls + '">' + labels[x.code][1] + " " + x.games.length + "판</i>" : "";
+      const tags = tag(repeated(list, "good", GOOD), GOOD, "g") + tag(repeated(list, "bad", BAD), BAD, "b");
+      return '<div class="rec-hero">' + heroImg(h, "rec-hero-ico") + '<div class="rec-hero-main"><b>' + escapeHtml(h) + "</b><span>" + list.length + "판" + score +
+        " · 평균 " + fmt1(avg(list.map(deathsValue).filter((v) => v != null))) + "번 죽음</span>" + (tags ? '<div class="rec-tags">' + tags + "</div>" : "") + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  function analysisHtml(role) {
     const tabs = '<div class="rec-tabs">' + [["", "전체"], ["tank", "탱커"], ["damage", "딜러"], ["support", "힐러"]].map(([k, t]) =>
       '<button type="button" class="' + (k === role ? "on" : "") + '" data-rec-role="' + k + '">' + t + "</button>").join("") + "</div>";
-    const games = load().filter((r) => (r.result === "win" || r.result === "loss") && selfOf(r.match) && (!role || selfOf(r.match).role === role));
-    const win = games.filter((r) => r.result === "win");
-    const loss = games.filter((r) => r.result === "loss");
-    if (games.length < COMPARE_MIN || win.length < COMPARE_MIN_EACH || loss.length < COMPARE_MIN_EACH) {
-      const pct = Math.min(100, Math.round((games.length / COMPARE_MIN) * 100));
-      return tabs + '<div class="rec-locked"><b>승패를 남긴 판이 ' + COMPARE_MIN + "판 모이면\n비교해 드려요</b>" +
-        '<div class="rec-progress"><i style="width:' + pct + '%"></i></div><span>지금 ' + games.length + "판 (이긴 판 " + win.length + " · 진 판 " + loss.length + ")</span>" +
-        "<p>이긴 판과 진 판이 각각 " + COMPARE_MIN_EACH + "판 이상 있어야 해요.\n이긴 판만, 진 판만 올리면 비교가 치우쳐요.</p></div>";
+    const games = load().filter((r) => { const me = selfOf(r.match); return me && knownHero(me.hero) && (!role || me.role === role); });
+    if (games.length < ANALYSIS_MIN) {
+      return tabs + '<div class="rec-locked"><b>' + (role ? ROLE_LABELS[role] + "로 한 " : "") + ANALYSIS_MIN + "판이 모이면\n분석해 드려요</b>" +
+        '<div class="rec-progress"><i style="width:' + Math.round(games.length / ANALYSIS_MIN * 100) + '%"></i></div><span>지금 ' + games.length + "판</span>" +
+        "<p>판이 끝나고 스탯창을 올리면 쌓여요.\n이긴 판과 진 판을 모두 올려야 정확해요.</p></div>";
     }
-    const rows = METRICS.map((mt) => {
-      const vals = (list) => list.map((r) => mt.value(r.match, selfOf(r.match))).filter((v) => v != null && !Number.isNaN(v));
-      const w = avg(vals(win));
-      const l = avg(vals(loss));
-      const spread = sd(vals(games)) || 1;
-      return { mt, w, l, gap: w == null || l == null ? 0 : Math.abs(l - w) / spread };
-    });
-    const top = rows.slice().sort((a, b) => b.gap - a.gap)[0];
-    const scope = role ? ROLE_LABELS[role] + "로 한 판만 봤어요" : "모든 판을 봤어요";
-    // 차이 지표는 가운데 선에서 왼쪽(우리가 덜 죽음)·오른쪽(더 죽음)으로 그린다.
-    const bar = (cls, v, max, diff) => {
-      const len = Math.max(2, (Math.abs(v || 0) / max) * (diff ? 50 : 100));
-      const left = diff ? (v < 0 ? 50 - len : 50) : 0;
-      return '<i class="' + cls + '" style="width:' + len + "%;margin-left:" + left + '%"></i>';
-    };
-    const bars = rows.map(({ mt, w, l }) => {
-      const max = Math.max(Math.abs(w || 0), Math.abs(l || 0)) || 1;
-      return '<div class="rec-metric' + (mt.diff ? " diff" : "") + '"><div class="rec-metric-head"><span>' + mt.label(role) + "</span><em>" + shown(mt, w) + " · " + shown(mt, l) + "</em></div>" +
-        bar("w", w, max, mt.diff) + bar("l", l, max, mt.diff) + (mt.diff ? '<div class="rec-axis"><span>덜 죽음</span><span>더 죽음</span></div>' : "") + "</div>";
-    }).join("");
-    return tabs + '<div class="rec-legend"><span><i class="w"></i>이긴 판 ' + win.length + '판</span><span><i class="l"></i>진 판 ' + loss.length + "판</span></div>" +
-      (top && top.gap > 0 ? '<div class="rec-top"><small>가장 크게 갈린 것</small><b>' + escapeHtml(top.mt.say(top.w, top.l)) + "</b><span>" + escapeHtml(scope) + "</span></div>" : "") +
-      bars + '<p class="rec-note">내가 승패를 남긴 ' + games.length + "판 기준이에요.\n판이 쌓일수록 정확해져요.\n같은 판 안에서 상대와 비교한 값이라\n상대 수준이 판마다 달라도 비교할 수 있어요.</p>";
+    const decided = games.filter((r) => r.result === "win" || r.result === "loss");
+    return tabs + repeatHtml(games, decided) +
+      '<div class="rec-sec">자주 진 상대</div>' + foesHtml(decided) +
+      '<div class="rec-sec">내가 죽은 횟수</div>' + deathHtml(decided) +
+      '<div class="rec-sec">영웅별 성적</div>' + heroesHtml(games);
   }
 
   function tile(label, value) {
@@ -472,17 +610,23 @@
     const title = overlay.querySelector(".mx-head h3");
     let role = "";
     const show = (view) => {
-      title.textContent = view === "compare" ? "이긴 판 vs 진 판" : "📈 내 기록";
-      body.innerHTML = view === "compare" ? compareHtml(role) : recordsHtml(load());
+      title.textContent = view === "analysis" ? "여러 판 분석" : "📈 내 기록";
+      body.innerHTML = view === "analysis" ? analysisHtml(role) : recordsHtml(load());
       body.dataset.view = view;
       body.scrollTop = 0;
       if (view !== "list") body.insertAdjacentHTML("afterbegin", '<button type="button" class="rec-back" data-rec-view="list">← 내 기록</button>');
     };
     overlay.addEventListener("click", (e) => {
       const view = e.target.closest("[data-rec-view]");
-      if (view) return show(view.dataset.recView);
+      if (view) {
+        show(view.dataset.recView);
+        if (view.dataset.recView === "analysis") fillPlay().then((changed) => { if (changed && body.dataset.view === "analysis") show("analysis"); });
+        return;
+      }
+      const q = e.target.closest("[data-rec-ask]");
+      if (q) { overlay.remove(); if (ask) ask(q.dataset.recAsk); return; }
       const rl = e.target.closest("[data-rec-role]");
-      if (rl) { role = rl.dataset.recRole; return show("compare"); }
+      if (rl) { role = rl.dataset.recRole; return show("analysis"); }
       const cyc = e.target.closest("[data-rec-cycle]");
       if (cyc) {
         const r = load().find((x) => x.id === cyc.dataset.recCycle);
@@ -508,6 +652,7 @@
   window.MatchRecords = {
     init(opts) {
       iconBase = opts.iconBase || "";
+      ask = opts.ask || null;
       if (opts.escapeHtml) escapeHtml = opts.escapeHtml;
     },
     actionBar,
